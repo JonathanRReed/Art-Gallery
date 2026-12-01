@@ -59,25 +59,11 @@ export default defineConfig({
           preserve_annotations: false,
         },
       },
-      // Split chunks for better caching
       rollupOptions: {
         output: {
-          // Improved code splitting
-          manualChunks: (id) => {
-            // Create smaller, more focused chunks
-            if (id.includes('node_modules')) {
-              if (id.includes('react')) return 'vendor-react';
-              if (id.includes('jspdf')) return 'vendor-jspdf';
-              if (id.includes('tailwind')) return 'vendor-tailwind';
-              return 'vendor'; // Other dependencies
-            }
-            
-            // Split application code
-            if (id.includes('/components/')) return 'components';
-            if (id.includes('/layouts/')) return 'layouts';
-            if (id.includes('/assets/')) return 'art-assets';
-          },
-          // Limit chunk size
+          // No manualChunks here. Sorting node_modules into chunks by name put
+          // React's scheduler and React itself in two chunks that import each
+          // other, and on some loads the generator never hydrated.
           chunkFileNames: 'assets/js/[name]-[hash].js',
           entryFileNames: 'assets/js/[name]-[hash].js',
           assetFileNames: 'assets/[ext]/[name]-[hash].[ext]',
