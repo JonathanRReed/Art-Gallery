@@ -9,7 +9,7 @@ import {
 const clampTo = (key, v, { integer = false } = {}) => {
   const { min, max } = RANGES[key];
   if (!Number.isFinite(v)) return min;
-  const n = integer ? Math.round(v) : v;
+  const n = integer ? Math.trunc(v) : v;
   return Math.min(max, Math.max(min, n));
 };
 
@@ -324,7 +324,8 @@ export default function ControlsPanel({
               value={seed}
               min={RANGES.seed.min}
               max={RANGES.seed.max}
-              onChange={(e) => setSeed(clampTo('seed', Number(e.target.value)))}
+              step={RANGES.seed.step}
+              onChange={(e) => setSeed(clampTo('seed', Number(e.target.value), { integer: true }))}
               disabled={loading}
               placeholder="Seed"
             />

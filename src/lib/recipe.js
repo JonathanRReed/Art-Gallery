@@ -58,9 +58,10 @@ export const patternOptions = [
   { label: 'Extreme (4096)', value: 4096 },
 ];
 
-// Min/max (and step where the control snaps) for every numeric setting.
+// Min/max and step for every numeric setting. Sliders snap to their step;
+// seeds and the other whole-number settings are integers.
 export const RANGES = {
-  seed: { min: 0, max: 2147483647 },
+  seed: { min: 0, max: 2147483647, step: 1 },
   branchingFactor: { min: 0, max: 1, step: 0.01 },
   growthRate: { min: 0.1, max: 2, step: 0.01 },
   randomness: { min: 0, max: 50, step: 0.1 },
@@ -105,39 +106,76 @@ const ENUMS = {
 };
 const BOOLEANS = ['dithering', 'antiAliasing', 'allRGBMode'];
 
-function validNumber(key, v) {
-  if (typeof v !== 'number' || !Number.isFinite(v)) return false;
-  if (key === 'patternSize') return patternOptions.some((o) => o.value === v);
-  const r = RANGES[key];
-  if (!r || v < r.min || v > r.max) return false;
-  if (key === 'previewSize') return v % r.step === 0;
-  if (key === 'colorSampleSize' || key === 'traceDensity') return Number.isInteger(v);
-  return true;
+// The two typed fields had no limits in the old UI (it accepted 60 or -3), and
+// saved pieces may carry such values. Restores keep them so the piece
+// regenerates exactly; links and the controls stay inside the ranges above.
+const UNBOUNDED_ON_RESTORE = ['distanceRandomness', 'colorSampleSize'];
+
+const decimals = (step) => (String(step).split('.')[1] || '').length;
+
+/** Snap a number onto a control's step, exactly as the slider would report it. */
+export function snapToStep(key, v) {
+  const { min, step } = RANGES[key];
+  return Number((min + Math.round((v - min) / step) * step).toFixed(decimals(step)));
 }
 
-/**
- * Turn anything recipe-shaped (a saved gallery item, a preset, decoded URL
- * fields) into a complete, valid recipe. Missing or invalid fields fall back to
- * the defaults. Never throws.
- */
-export function normalizeRecipe(input) {
+// A valid value for `key`, or undefined. Seeds are always whole numbers: the
+// plotter's random generator reads only the integer part, so a fractional seed
+// is truncated, never passed on (it would index the palette with 1.5).
+function numberFor(key, v, restore) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
+  if (key === 'patternSize') return patternOptions.some((o) => o.value === v) ? v : undefined;
+  const r = RANGES[key];
+  if (key === 'seed') v = Math.trunc(v);
+  if (restore && UNBOUNDED_ON_RESTORE.includes(key)) return v;
+  if (v < r.min || v > r.max) return undefined;
+  if (key === 'previewSize') return v % r.step === 0 ? v : undefined;
+  // Saved pieces keep the value they were plotted with; links land on the step.
+  return restore ? v : snapToStep(key, v);
+}
+
+function normalize(input, restore) {
   const out = { ...DEFAULT_RECIPE };
   if (!input || typeof input !== 'object') return out;
   const src = { ...input };
   // Older saved gallery items store the plot size as exportSize.
   if (src.previewSize === undefined && src.exportSize !== undefined) src.previewSize = src.exportSize;
-  // Older saves could carry growth modes the UI no longer offers.
   for (const key of Object.keys(DEFAULT_RECIPE)) {
     const v = src[key];
     if (ENUMS[key]) {
       if (ENUMS[key].includes(v)) out[key] = v;
     } else if (BOOLEANS.includes(key)) {
       if (typeof v === 'boolean') out[key] = v;
-    } else if (validNumber(key, v)) {
-      out[key] = v;
+    } else {
+      const n = numberFor(key, v, restore);
+      if (n !== undefined) out[key] = n;
     }
   }
   return out;
+}
+
+/**
+ * Turn anything recipe-shaped (decoded link fields, a preset) into a complete
+ * recipe inside today's ranges. Missing or invalid fields fall back to the
+ * defaults; sliders land on their step. Never throws.
+ */
+export function normalizeRecipe(input) {
+  return normalize(input, false);
+}
+
+/**
+ * Like normalizeRecipe, for the visitor's own saved gallery pieces and configs:
+ * keeps every value the earlier UI could save, so the piece regenerates exactly.
+ */
+export function restoreRecipe(input) {
+  return normalize(input, true);
+}
+
+/** Settings a recipe link cannot carry exactly (values only older saves can hold). */
+export function unlinkableFields(recipe) {
+  const strict = normalizeRecipe(recipe);
+  const kept = restoreRecipe(recipe);
+  return Object.keys(DEFAULT_RECIPE).filter((k) => strict[k] !== kept[k]);
 }
 
 export function sameRecipe(a, b) {
@@ -225,7 +263,7 @@ export function fieldExportScale(plotSize, target = 4096) {
  * out, because they do not change the drawing.
  */
 export function recipeRows(recipe) {
-  const r = normalizeRecipe(recipe);
+  const r = restoreRecipe(recipe);
   if (r.renderMode === 'trace') {
     return [
       ['Render', 'Line trace'],
@@ -265,7 +303,7 @@ export function recipeRows(recipe) {
 
 /** A short title for a plate: "Hilbert color field", "Spiral line trace", "AllRGB". */
 export function recipeTitle(recipe) {
-  const r = normalizeRecipe(recipe);
+  const r = restoreRecipe(recipe);
   if (r.renderMode !== 'trace' && r.allRGBMode) return 'AllRGB';
   const curve = labelOf(curveTypes, r.curveType).replace(/ \(.*\)$/, '');
   return `${curve} ${r.renderMode === 'trace' ? 'line trace' : 'color field'}`;

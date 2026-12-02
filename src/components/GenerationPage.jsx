@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import ControlsPanel from './ControlsPanel.jsx';
 import PreviewCanvas from './PreviewCanvas.jsx';
 import ExportPanel from './ExportPanel.jsx';
-import { DEFAULT_RECIPE, normalizeRecipe, recipeFromQuery, recipeLink, recipeTitle, sameRecipe } from '../lib/recipe.js';
+import { DEFAULT_RECIPE, normalizeRecipe, restoreRecipe, unlinkableFields, recipeFromQuery, recipeLink, recipeTitle, sameRecipe } from '../lib/recipe.js';
 import { studies } from '../data/studies';
 
 // The message the worker needs to plot a recipe on screen.
@@ -12,7 +12,7 @@ function workerMessage(recipe) {
   return {
     width: size,
     height: size,
-    seed: recipe.seed,
+    seed: Math.trunc(recipe.seed),
     distanceRandomness: recipe.distanceRandomness,
     colorSampleSize: recipe.colorSampleSize,
     curveType: recipe.curveType,
@@ -122,11 +122,16 @@ export default function GenerationPage() {
   const workerRef = useRef(null);
   const canvasRef = useRef(null);
   const isMountedRef = useRef(true);
+  // The recipe from the link this page was opened with. The address bar keeps
+  // it while that piece is the one on screen, so a reload plots it again.
+  const linkRecipeRef = useRef(null);
 
   // Apply a recipe from any source (link, gallery, preset, saved config).
-  // normalizeRecipe validates every field and fills gaps with defaults.
+  // restoreRecipe validates every field and fills gaps with defaults, and keeps
+  // values older saves could hold so a saved piece regenerates exactly. Links
+  // arrive already checked against today's ranges (recipeFromQuery).
   function applyRecipe(input) {
-    const r = normalizeRecipe(input);
+    const r = restoreRecipe(input);
     setRenderMode(r.renderMode);
     setCurveType(r.curveType);
     setSeed(r.seed);
@@ -464,6 +469,17 @@ export default function GenerationPage() {
 
   async function handleCopyRecipeLink() {
     if (!plotted) return;
+    // A piece restored from an older save may hold a value outside today's
+    // ranges. A link cannot carry it, and a link that plots a different piece
+    // would break the promise, so say so instead.
+    const off = unlinkableFields(plotted.recipe);
+    if (off.length) {
+      const names = { distanceRandomness: 'Distance Randomness', colorSampleSize: 'Color Sample Size' };
+      const list = off.map((k) => `${names[k] || k} ${plotted.recipe[k]}`).join(' and ');
+      const it = off.length > 1 ? 'them' : 'it';
+      updateFeedback('info', `This piece uses ${list}, outside today's range. A recipe link cannot carry ${it}, so it would plot a different piece. The piece stays exact in your gallery.`);
+      return;
+    }
     const link = recipeLink(plotted.recipe, window.location.origin);
     try {
       await navigator.clipboard.writeText(link);
