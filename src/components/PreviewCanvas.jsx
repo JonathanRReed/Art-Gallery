@@ -67,7 +67,8 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
   width = 512,
   height = 512,
   canvasRef,
-  metadata = null
+  metadata = null,
+  metaLabel: metaLabelOverride = null,
 }, ref) {
   const localRef = useRef(null);
   const actualRef = canvasRef || ref || localRef;
@@ -185,7 +186,7 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
     cursor: isDragging ? 'grabbing' : zoom > 1 ? 'grab' : 'crosshair',
   };
 
-  const metaLabel = metadata ? `${metadata.width || width} × ${metadata.height || height}` : null;
+  const metaLabel = metaLabelOverride || (metadata ? `${metadata.width || width} × ${metadata.height || height}` : null);
 
   return (
     <div className="preview-canvas-frame">

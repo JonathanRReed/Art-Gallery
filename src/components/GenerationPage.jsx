@@ -7,8 +7,10 @@ import { studies } from '../data/studies';
 
 // The message the worker needs to plot a recipe on screen.
 function workerMessage(recipe) {
-  // AllRGB always plots every color once, at 4096 × 4096.
-  const size = recipe.allRGBMode ? 4096 : recipe.previewSize;
+  // AllRGB is a color-field option: it plots every color once, at 4096 × 4096.
+  // A line trace ignores it, even if the switch was left on in Color Field.
+  const allRGB = recipe.allRGBMode && recipe.renderMode !== 'trace';
+  const size = allRGB ? 4096 : recipe.previewSize;
   return {
     width: size,
     height: size,
@@ -26,13 +28,23 @@ function workerMessage(recipe) {
     gradientMap: recipe.gradientMap,
     dithering: recipe.dithering,
     antiAliasing: recipe.antiAliasing,
-    patternComplexity: recipe.allRGBMode ? 4096 : recipe.patternSize,
-    previewMode: !recipe.allRGBMode,
-    allRGBMode: recipe.allRGBMode,
+    patternComplexity: allRGB ? 4096 : recipe.patternSize,
+    previewMode: !allRGB,
+    allRGBMode: allRGB,
     renderMode: recipe.renderMode,
     traceStroke: recipe.traceStroke,
     traceDensity: recipe.traceDensity,
   };
+}
+
+// A trace is geometry, so the on-screen preview is plotted at the size it is
+// shown (CSS width × device pixel ratio, capped) instead of stretching the
+// small plot. The plot itself, and what is saved to the gallery, stay small.
+const TRACE_DISPLAY_CAP = 2048;
+function traceDisplaySize(canvas, plotSize) {
+  const cssWidth = canvas?.clientWidth || 0;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  return Math.min(TRACE_DISPLAY_CAP, Math.max(plotSize, Math.round(cssWidth * dpr)));
 }
 
 // A reference study keeps its name on the plate; anything else is named by its method.
@@ -109,6 +121,8 @@ export default function GenerationPage() {
   // The last finished plot: the exact recipe of the job that drew it, and its pixels.
   // Exports, the recipe link and Save to Gallery all read this, never the live controls.
   const [plotted, setPlotted] = useState(null);
+  // Size of the sharp on-screen trace, when the preview shows one (else null).
+  const [displaySize, setDisplaySize] = useState(null);
   const [exporting, setExporting] = useState(false);
   const [exportStyle, setExportStyle] = useState('plate'); // 'plate' | 'image'
   const [pendingPreset, setPendingPreset] = useState(null); // set when a home preset asks to load+generate
@@ -373,14 +387,30 @@ export default function GenerationPage() {
       const worker = new window.Worker('/worker/color-mapper.js');
       workerRef.current = worker;
       const message = workerMessage(job);
+      // 'plot' is the recipe's own job; 'display' re-draws a trace at screen size.
+      let phase = 'plot';
+      let piece = null;
+
+      const finish = (pixels, metadata, shownSize) => {
+        setImageData(pixels);
+        setImageMeta(metadata);
+        setDisplaySize(shownSize);
+        setRenderKey((k) => k + 1);
+        setLoading(false);
+        setProgress(100);
+        updateFeedback('success', 'Artwork generated. You can export it or save it to your gallery.');
+        worker.terminate();
+        workerRef.current = null;
+      };
 
       worker.onerror = (error) => {
         console.error('Worker error during generation:', error);
-        if (isMountedRef.current && workerRef.current === worker) {
-          setLoading(false);
-          setProgress(0);
-          updateFeedback('error', `Generation failed. ${error.message || ''} Try a smaller preview size.`);
-        }
+        if (!isMountedRef.current || workerRef.current !== worker) return;
+        // The sharp redraw is a nicety: if it fails, show the plotted trace.
+        if (phase === 'display' && piece) return finish(piece.buffer, { width: piece.width, height: piece.width }, null);
+        setLoading(false);
+        setProgress(0);
+        updateFeedback('error', `Generation failed. ${error.message || ''} Try a smaller preview size.`);
       };
 
       worker.onmessage = (e) => {
@@ -388,6 +418,7 @@ export default function GenerationPage() {
         const data = e.data || {};
         if (data.error) {
           console.error('Worker reported error:', data.error);
+          if (phase === 'display' && piece) return finish(piece.buffer, { width: piece.width, height: piece.width }, null);
           setLoading(false);
           setProgress(0);
           updateFeedback('error', data.error);
@@ -407,21 +438,28 @@ export default function GenerationPage() {
         }
 
         if (!data.buffer) {
-          if (typeof data.progress === 'number') setProgress(data.progress);
+          if (phase === 'plot' && typeof data.progress === 'number') setProgress(data.progress);
           return;
         }
 
-        // The finished image
         const pixels = toPixels(data.buffer);
-        setImageData(pixels);
-        setImageMeta(metadata);
-        setRenderKey((k) => k + 1);
-        setPlotted({ recipe: job, buffer: pixels, width: metadata.width || message.width });
-        setLoading(false);
-        setProgress(100);
-        updateFeedback('success', 'Artwork generated. You can export it or save it to your gallery.');
-        worker.terminate();
-        workerRef.current = null;
+        if (phase === 'display') {
+          finish(pixels, metadata, metadata.width);
+          return;
+        }
+
+        // The finished plot: the recipe's own pixels, kept for exports and the gallery.
+        piece = { recipe: job, buffer: pixels, width: metadata.width || message.width };
+        setPlotted(piece);
+        if (job.renderMode === 'trace') {
+          const size = traceDisplaySize(canvasRef.current, piece.width);
+          if (size > piece.width) {
+            phase = 'display';
+            worker.postMessage({ ...message, width: size, height: size });
+            return;
+          }
+        }
+        finish(pixels, metadata, null);
       };
 
       worker.postMessage(message);
@@ -489,9 +527,22 @@ export default function GenerationPage() {
     }
   }
 
+  // The gallery keeps a small image in localStorage. A trace's preview canvas
+  // is drawn at screen size, so save the plotted pixels instead, as before.
+  function galleryImage() {
+    if (plotted.recipe.renderMode === 'trace' && plotted.buffer.length === plotted.width * plotted.width * 4) {
+      const c = document.createElement('canvas');
+      c.width = plotted.width;
+      c.height = plotted.width;
+      c.getContext('2d').putImageData(new ImageData(plotted.buffer, plotted.width, plotted.width), 0, 0);
+      return c.toDataURL('image/png');
+    }
+    return canvasRef.current.toDataURL('image/png');
+  }
+
   function handleSaveToGallery() {
     if (!canvasRef.current || !plotted) return;
-    const dataUrl = canvasRef.current.toDataURL('image/png');
+    const dataUrl = galleryImage();
     // exportSize is the plot size under the name older saved items use.
     saveToGallery({
       imageDataUrl: dataUrl,
@@ -567,10 +618,11 @@ export default function GenerationPage() {
             key={renderKey}
             imageData={imageData}
             loading={loading}
-            width={previewSize}
-            height={previewSize}
+            width={displaySize || previewSize}
+            height={displaySize || previewSize}
             canvasRef={canvasRef}
             metadata={imageMeta}
+            metaLabel={displaySize && plotted ? `${plotted.width} × ${plotted.width} plot, traced at ${displaySize} px` : null}
           />
 
           {loading && (
