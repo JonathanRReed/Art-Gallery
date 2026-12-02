@@ -14,7 +14,10 @@ function workerMessage(recipe) {
   return {
     width: size,
     height: size,
-    seed: Math.trunc(recipe.seed),
+    // Unchanged: new seeds are already whole numbers (the controls and links
+    // see to that), and a piece saved with a fractional seed must be plotted
+    // with it to regenerate exactly.
+    seed: recipe.seed,
     distanceRandomness: recipe.distanceRandomness,
     colorSampleSize: recipe.colorSampleSize,
     curveType: recipe.curveType,
@@ -139,6 +142,8 @@ export default function GenerationPage() {
   // The recipe from the link this page was opened with. The address bar keeps
   // it while that piece is the one on screen, so a reload plots it again.
   const linkRecipeRef = useRef(null);
+  // The export in flight, so leaving the generator can cancel it.
+  const exportAbortRef = useRef(null);
 
   // Apply a recipe from any source (link, gallery, preset, saved config).
   // restoreRecipe validates every field and fills gaps with defaults, and keeps
@@ -311,6 +316,9 @@ export default function GenerationPage() {
         workerRef.current.terminate();
         workerRef.current = null;
       }
+      // An export still re-plotting or encoding must not finish on another page.
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
     };
   }, []);
 
@@ -541,14 +549,20 @@ export default function GenerationPage() {
     updateFeedback('info', trace
       ? (format === 'pdf' ? `Drawing the line as vector paths for the ${what}…` : `Re-plotting the line at 4096 px for the ${what}…`)
       : `Building the ${what}…`);
+    const abort = typeof AbortController === 'function' ? new AbortController() : null;
+    exportAbortRef.current = abort;
+    const left = () => Boolean(abort?.signal.aborted);
     try {
       const ex = await import('../lib/exporter.js');
+      if (left()) return;
       // A trace PDF only needs the line's geometry, not a 4096 px raster.
-      const art = await ex.buildArtwork(piece, workerMessage, { geometryOnly: format === 'pdf' });
+      const art = await ex.buildArtwork(piece, workerMessage, { geometryOnly: format === 'pdf', signal: abort?.signal });
+      if (left()) return;
       const title = plateTitle(piece.recipe);
       let blob;
       if (format === 'png') blob = plate ? await ex.platePNG(art, piece.recipe, title) : await ex.artworkPNG(art);
       else blob = plate ? await ex.platePDF(art, piece.recipe, title) : await ex.artworkPDF(art);
+      if (left()) return;
       const r = piece.recipe;
       const kind = r.renderMode === 'trace' ? 'trace' : r.allRGBMode ? 'allrgb' : 'field';
       const sizePart = art.geometry ? 'vector' : `${art.size}px`;
@@ -559,11 +573,13 @@ export default function GenerationPage() {
         updateFeedback('success', `Downloaded the ${what}: ${detail}.`);
       }
     } catch (error) {
+      if (error?.name === 'ExportCancelled') return;
       console.error('Export failed:', error);
       if (isMountedRef.current) {
         updateFeedback('error', `Export failed, nothing was downloaded. ${error?.message || ''}`.trim());
       }
     } finally {
+      if (exportAbortRef.current === abort) exportAbortRef.current = null;
       if (isMountedRef.current) setExporting(false);
     }
   }

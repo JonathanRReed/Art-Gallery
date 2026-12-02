@@ -59,8 +59,20 @@ export function describeExport(recipe, plotSize) {
   return { kind: 'field', size, factor, plotSize };
 }
 
-function runWorker(message, timeoutMs) {
+/** The error an export ends with when the visitor has left the generator. */
+export class ExportCancelled extends Error {
+  constructor() {
+    super('The export was cancelled.');
+    this.name = 'ExportCancelled';
+  }
+}
+
+function runWorker(message, timeoutMs, signal) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ExportCancelled());
+      return;
+    }
     let worker;
     try {
       worker = new window.Worker('/worker/color-mapper.js');
@@ -69,14 +81,19 @@ function runWorker(message, timeoutMs) {
       return;
     }
     const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
       worker.terminate();
       reject(new Error('The plotter took too long to re-plot this piece.'));
     }, timeoutMs);
     const finish = (fn, value) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       worker.terminate();
       fn(value);
     };
+    // Leaving the generator stops the re-plot instead of letting it run on.
+    const onAbort = () => finish(reject, new ExportCancelled());
+    signal?.addEventListener('abort', onAbort, { once: true });
     worker.onerror = (e) => finish(reject, new Error(e.message || 'The plotter stopped with an error.'));
     worker.onmessage = (e) => {
       const d = e.data || {};
@@ -92,7 +109,7 @@ function runWorker(message, timeoutMs) {
  * Build the artwork pixels for an export from the piece that was plotted:
  * { pixels: Uint8ClampedArray, size, transparent, geometry? }.
  */
-export async function buildArtwork(piece, workerMessage, { geometryOnly = false } = {}) {
+export async function buildArtwork(piece, workerMessage, { geometryOnly = false, signal } = {}) {
   const { recipe, buffer, width } = piece;
   if (recipe.renderMode === 'trace') {
     const d = await runWorker({
@@ -103,7 +120,7 @@ export async function buildArtwork(piece, workerMessage, { geometryOnly = false 
       exactOutputSize: EXPORT_SIZE,
       previewMode: false,
       traceGeometryOnly: geometryOnly,
-    }, 120000);
+    }, 120000, signal);
     if (geometryOnly) {
       if (!d.geometry || !d.geometry.segments?.length) throw new Error('The plotter returned no line to draw.');
       return { pixels: null, size: EXPORT_SIZE, transparent: true, geometry: d.geometry };
