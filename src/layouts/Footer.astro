@@ -132,7 +132,15 @@ const year = new Date().getFullYear();
         <span class="share-text" id="shareButtonText">Share</span>
       </button>
     </div>
-    <div class="footer-copyright">{year} &copy; Jonathan R. Reed · All rights reserved</div>
+    <div class="footer-copyright">
+      &copy; {year} Jonathan R. Reed · Code under the
+      <a
+        class="footer-license"
+        href="https://github.com/JonathanRReed/Art-Gallery/blob/main/LICENSE"
+        target="_blank"
+        rel="noopener noreferrer">MIT License</a
+      >
+    </div>
   </div>
 </footer>
 
@@ -261,6 +269,17 @@ const year = new Date().getFullYear();
       background var(--transition-fast);
   }
 
+  /* 44px tap target without changing the drawn box */
+  .footer-link {
+    position: relative;
+  }
+
+  .footer-link::after {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+
   .footer-link:hover {
     color: var(--ink);
     background-color: var(--paper-2);
@@ -321,6 +340,18 @@ const year = new Date().getFullYear();
     height: 15px;
   }
 
+  .footer-license {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 0.2em;
+  }
+
+  .footer-license:hover {
+    color: var(--accent-strong);
+    text-decoration-color: var(--accent);
+  }
+
   .footer-copyright {
     text-align: center;
     color: var(--ink-3);
@@ -351,6 +382,8 @@ const year = new Date().getFullYear();
 
     .footer-links {
       justify-content: center;
+      /* rows far enough apart that the enlarged tap areas do not overlap */
+      row-gap: 0.9rem;
     }
   }
 </style>
