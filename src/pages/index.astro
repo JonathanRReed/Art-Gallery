@@ -283,12 +283,15 @@ function altBody(name: string, alt: string) {
           const size = canvas ? canvas.width : 128;
           worker.onmessage = (e) => {
             if (e.data.error) { card.dataset.rendered = "1"; return pump(worker); }
-            if (e.data.buffer && !e.data.preview) {
-              try {
-                const buf = new Uint8ClampedArray(e.data.buffer);
-                canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
-                card.classList.add("is-rendered");
-              } catch (err) {}
+            if (!e.data.buffer) return;
+            // Live frames show the field growing, so the box is never blank
+            // on a slow device; the last message is the finished piece.
+            try {
+              const buf = new Uint8ClampedArray(e.data.buffer);
+              canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
+              card.classList.add("is-rendered");
+            } catch (err) {}
+            if (!e.data.preview) {
               card.dataset.rendered = "1";
               pump(worker);
             }
