@@ -13,6 +13,20 @@ const clampTo = (key, v, { integer = false } = {}) => {
   return Math.min(max, Math.max(min, n));
 };
 
+// Space and Enter on a focused control do that control's own job, and R types
+// an R in a text field, so the shortcuts only apply when focus is elsewhere.
+const INTERACTIVE = 'a[href], button, input, select, textarea, summary, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="slider"], [tabindex]:not([tabindex="-1"])';
+function focusIsOnControl(target) {
+  return target instanceof Element && Boolean(target.closest(INTERACTIVE));
+}
+// Fields where a letter key types or picks an option.
+const NON_TEXT_INPUTS = ['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'color', 'file', 'image'];
+function focusTakesLetters(target) {
+  if (!(target instanceof Element)) return false;
+  if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return true;
+  return target.tagName === 'INPUT' && !NON_TEXT_INPUTS.includes(target.type);
+}
+
 const renderModeSegments = [
   {
     value: 'fill',
@@ -244,15 +258,14 @@ export default function ControlsPanel({
     options.find((opt) => opt.value === value)?.label || value;
 
   const handleKeyDown = useCallback((e) => {
-    const tag = e.target.tagName?.toLowerCase();
-    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
-    if (isTyping) return;
+    // Leave browser and system shortcuts (Cmd+R, Ctrl+Space…) alone.
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 
-    if (e.code === 'Space' && !loading) {
+    if (e.code === 'Space' && !loading && !focusIsOnControl(e.target)) {
       e.preventDefault();
       onGenerate();
     }
-    if (e.code === 'KeyR' && !loading) {
+    if (e.code === 'KeyR' && !loading && !focusTakesLetters(e.target)) {
       e.preventDefault();
       onRandomizeSeed();
       seedInputRef.current?.focus();
