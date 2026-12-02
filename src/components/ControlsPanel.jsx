@@ -1,46 +1,18 @@
 import React, { useRef, useEffect, useState, useCallback, useId } from 'react';
+import {
+  growthModes, seedShapes, symmetryModes, colorProgressions, curveTypes,
+  gradientMaps, traceColorMaps, patternOptions, RANGES,
+} from '../lib/recipe.js';
 
-const growthModes = [
-  { label: 'Crystal', value: 'crystal' },
-  { label: 'Nebula', value: 'nebula' },
-  { label: 'Rings', value: 'rings' },
-  { label: 'Flow', value: 'flow' },
-];
-const seedShapes = [
-  { label: 'Point', value: 'point' },
-  { label: 'Dual (2 points)', value: 'dual' },
-  { label: 'Circle', value: 'circle' },
-  { label: 'Line', value: 'line' },
-];
-const symmetryModes = [
-  { label: 'None', value: 'none' },
-  { label: 'Bilateral', value: 'bilateral' },
-  { label: 'Quadrantal', value: 'quadrantal' },
-  { label: 'Radial (8-fold)', value: 'radial' },
-];
-const colorProgressions = [
-  { label: 'Sequential', value: 'sequential' },
-  { label: 'Shuffled', value: 'shuffled' },
-  { label: 'Base Distance', value: 'base-distance' },
-  { label: 'Saturation', value: 'saturation' },
-  { label: 'Brightness', value: 'brightness' },
-];
-const curveTypes = [
-  { label: 'Hilbert', value: 'hilbert' },
-  { label: 'Morton (Z-order)', value: 'morton' },
-  { label: 'Peano', value: 'peano' },
-  { label: 'Spiral', value: 'spiral' },
-  { label: 'Random Walk', value: 'randomwalk' },
-];
-const gradientMaps = [
-  { label: 'None (true color)', value: 'none' },
-  { label: 'Sunset', value: 'sunset' },
-  { label: 'Ocean', value: 'ocean' },
-  { label: 'Monochrome', value: 'monochrome' },
-  { label: 'Neon', value: 'neon' },
-  { label: 'Forest', value: 'forest' },
-  { label: 'Magma', value: 'magma' },
-];
+// Option lists and ranges live in ../lib/recipe.js so the recipe link and the
+// restore paths accept exactly what these controls can produce.
+const clampTo = (key, v, { integer = false } = {}) => {
+  const { min, max } = RANGES[key];
+  if (!Number.isFinite(v)) return min;
+  const n = integer ? Math.round(v) : v;
+  return Math.min(max, Math.max(min, n));
+};
+
 const renderModeSegments = [
   {
     value: 'fill',
@@ -71,17 +43,6 @@ const renderModeSegments = [
     ),
   },
 ];
-// In trace mode 'none' draws a full-spectrum hue sweep along the line.
-const traceColorMaps = [
-  { label: 'Spectrum (hue sweep)', value: 'none' },
-  { label: 'Sunset', value: 'sunset' },
-  { label: 'Ocean', value: 'ocean' },
-  { label: 'Monochrome', value: 'monochrome' },
-  { label: 'Neon', value: 'neon' },
-  { label: 'Forest', value: 'forest' },
-  { label: 'Magma', value: 'magma' },
-];
-
 const tooltips = {
   seed: "A numerical value that determines the starting point for the generation. The same seed will always produce the same result.",
   patternSize: "Controls the complexity and detail level of the generated pattern. Larger values create more intricate patterns but take longer to generate. The 'Extreme' option may cause slow performance on some devices.",
@@ -282,15 +243,6 @@ export default function ControlsPanel({
   const getSelectedLabel = (options, value) =>
     options.find((opt) => opt.value === value)?.label || value;
 
-  const patternOptions = [
-    { label: 'Small (128)', value: 128 },
-    { label: 'Medium (256)', value: 256 },
-    { label: 'Large (512)', value: 512 },
-    { label: 'Very Large (1024)', value: 1024 },
-    { label: 'Ultra (2048)', value: 2048 },
-    { label: 'Extreme (4096)', value: 4096 }
-  ];
-
   const handleKeyDown = useCallback((e) => {
     const tag = e.target.tagName?.toLowerCase();
     const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
@@ -370,9 +322,9 @@ export default function ControlsPanel({
               type="number"
               className="control-input"
               value={seed}
-              min="0"
-              max="2147483647"
-              onChange={(e) => setSeed(Math.max(0, Math.min(Number(e.target.value), 2147483647)))}
+              min={RANGES.seed.min}
+              max={RANGES.seed.max}
+              onChange={(e) => setSeed(clampTo('seed', Number(e.target.value)))}
               disabled={loading}
               placeholder="Seed"
             />
@@ -434,9 +386,9 @@ export default function ControlsPanel({
             label="Detail"
             value={traceDensity}
             onChange={setTraceDensity}
-            min={8}
-            max={64}
-            step={1}
+            min={RANGES.traceDensity.min}
+            max={RANGES.traceDensity.max}
+            step={RANGES.traceDensity.step}
             tooltip={tooltips.traceDensity}
             loading={loading}
           />
@@ -445,9 +397,9 @@ export default function ControlsPanel({
             label="Line Weight"
             value={traceStroke}
             onChange={setTraceStroke}
-            min={0.4}
-            max={2}
-            step={0.05}
+            min={RANGES.traceStroke.min}
+            max={RANGES.traceStroke.max}
+            step={RANGES.traceStroke.step}
             tooltip={tooltips.traceStroke}
             loading={loading}
           />
@@ -484,9 +436,9 @@ export default function ControlsPanel({
           label="Branching Factor"
           value={branchingFactor}
           onChange={setBranchingFactor}
-          min={0}
-          max={1}
-          step={0.01}
+          min={RANGES.branchingFactor.min}
+          max={RANGES.branchingFactor.max}
+          step={RANGES.branchingFactor.step}
           tooltip={tooltips.branchingFactor}
           loading={loading}
         />
@@ -496,9 +448,9 @@ export default function ControlsPanel({
           label="Growth Rate"
           value={growthRate}
           onChange={setGrowthRate}
-          min={0.1}
-          max={2}
-          step={0.01}
+          min={RANGES.growthRate.min}
+          max={RANGES.growthRate.max}
+          step={RANGES.growthRate.step}
           tooltip={tooltips.growthRate}
           loading={loading}
         />
@@ -508,9 +460,9 @@ export default function ControlsPanel({
           label="Randomness"
           value={randomness}
           onChange={setRandomness}
-          min={0}
-          max={50}
-          step={0.1}
+          min={RANGES.randomness.min}
+          max={RANGES.randomness.max}
+          step={RANGES.randomness.step}
           tooltip={tooltips.randomness}
           loading={loading}
         />
@@ -622,11 +574,11 @@ export default function ControlsPanel({
           <input
             id="distance-randomness-input"
             type="number"
-            min={0}
-            max={50}
-            step={0.1}
+            min={RANGES.distanceRandomness.min}
+            max={RANGES.distanceRandomness.max}
+            step={RANGES.distanceRandomness.step}
             value={distanceRandomness}
-            onChange={(e) => setDistanceRandomness(Number(e.target.value))}
+            onChange={(e) => setDistanceRandomness(clampTo('distanceRandomness', Number(e.target.value)))}
             className="control-input"
             disabled={loading}
             placeholder="Distance Randomness"
@@ -644,11 +596,11 @@ export default function ControlsPanel({
           <input
             id="color-sample-size-input"
             type="number"
-            min={1}
-            max={500}
-            step={1}
+            min={RANGES.colorSampleSize.min}
+            max={RANGES.colorSampleSize.max}
+            step={RANGES.colorSampleSize.step}
             value={colorSampleSize}
-            onChange={(e) => setColorSampleSize(Number(e.target.value))}
+            onChange={(e) => setColorSampleSize(clampTo('colorSampleSize', Number(e.target.value), { integer: true }))}
             className="control-input"
             disabled={loading}
             placeholder="Color Sample Size"
@@ -661,9 +613,9 @@ export default function ControlsPanel({
           label="Preview Size"
           value={previewSize}
           onChange={setPreviewSize}
-          min={64}
-          max={512}
-          step={64}
+          min={RANGES.previewSize.min}
+          max={RANGES.previewSize.max}
+          step={RANGES.previewSize.step}
           tooltip={tooltips.previewSize}
           loading={loading}
         />
