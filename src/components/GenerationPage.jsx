@@ -186,9 +186,7 @@ export default function GenerationPage() {
     try {
       const fromLink = recipeFromQuery(window.location.search);
       if (fromLink) {
-        applyRecipe(fromLink);
-        // Drop the query so the address bar does not go stale as settings change.
-        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+        linkRecipeRef.current = applyRecipe(fromLink);
         setPendingPreset({});
         return;
       }
@@ -367,12 +365,27 @@ export default function GenerationPage() {
     });
   }
 
+  // Once a different piece is plotted, the link in the address bar no longer
+  // describes the screen: drop the query.
+  function releaseLinkFor(job) {
+    const link = linkRecipeRef.current;
+    if (!link || sameRecipe(link, job)) return;
+    linkRecipeRef.current = null;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+    } catch {
+      // the address bar is cosmetic here
+    }
+  }
+
   function handleGenerate() {
     // Freeze the recipe for this job: the finished image is stored with it, so
     // exports and links describe what was drawn even if the controls change.
     const job = getCurrentSettings();
+    releaseLinkFor(job);
     setLoading(true);
     setImageData(null);
+    setDisplaySize(null);
     setPlotted(null);
     setProgress(0);
     setIsPaused(false);
