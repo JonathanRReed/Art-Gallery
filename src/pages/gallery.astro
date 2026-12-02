@@ -129,8 +129,17 @@ const studySchema = {
 
 <script is:inline>
   (function () {
+    // The client router runs this inline script once and skips it on later
+    // visits, so the work is done on every astro:page-load against the page on
+    // screen, and thumbnail workers are stopped when the visitor leaves.
     if (window.__aagGalleryStudies) return;
     window.__aagGalleryStudies = true;
+
+    var workers = [];
+    document.addEventListener("astro:before-swap", function () {
+      workers.forEach(function (w) { w.terminate(); });
+      workers = [];
+    });
 
     function initStudies() {
       // Send the recipe to the generator the same way the saved-artwork
@@ -162,12 +171,14 @@ const studySchema = {
         var size = canvas.width || 128;
         worker.onmessage = function (e) {
           if (e.data.error) { canvas.dataset.rendered = "1"; return pump(worker); }
-          if (e.data.buffer && !e.data.preview) {
-            try {
-              var buf = new Uint8ClampedArray(e.data.buffer);
-              canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
-              canvas.closest(".study-plate").classList.add("is-rendered");
-            } catch (err) {}
+          if (!e.data.buffer) return;
+          // Live frames show the field growing; the last message is the finished piece.
+          try {
+            var buf = new Uint8ClampedArray(e.data.buffer);
+            canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
+            canvas.closest(".study-plate").classList.add("is-rendered");
+          } catch (err) {}
+          if (!e.data.preview) {
             canvas.dataset.rendered = "1";
             pump(worker);
           }
@@ -184,7 +195,7 @@ const studySchema = {
       for (var k = 0; k < pool; k++) {
         var w = null;
         try { w = new Worker("/worker/color-mapper.js"); } catch (err) { w = null; }
-        if (w) pump(w);
+        if (w) { workers.push(w); pump(w); }
       }
     }
 

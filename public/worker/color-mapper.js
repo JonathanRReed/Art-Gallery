@@ -79,61 +79,89 @@ class PriorityQueue {
   }
 }
 
-// ─── Optimized Color Distance with Memoization ───
-// Cache for color distance calculations to avoid redundant computations
-// Key format: encodedColor1 << 32 | encodedColor2 (where each color is encoded as r<<16|g<<8|b)
-const colorDistCache = new Map();
-let cacheHits = 0;
-let cacheMisses = 0;
+// ─── Color Distance with Memoization ───
+// The cache key is (encodedA << 32) | encodedB. In JavaScript a shift by 32 is a
+// shift by 0, so the key is really encodedA | encodedB, and unrelated pairs can
+// share a key. Whichever pair reaches a key first decides the cached distance
+// for every later pair that lands on it. That quirk is part of every piece this
+// generator has ever plotted, so it stays: changing it would change the pixels
+// a given recipe produces.
+//
+// Keys always fit in 24 bits. The cache used to be a Map, which made the
+// color match spend most of its time hashing. It is now a paged Float64Array
+// table (NaN = empty) with exactly the same first-write-wins behavior, so the
+// output is byte-identical and the 128 px field plots in a fraction of the time.
+const DIST_PAGE_BITS = 12;
+const DIST_PAGE_SIZE = 1 << DIST_PAGE_BITS;
+const DIST_PAGE_MASK = DIST_PAGE_SIZE - 1;
+let distPages = new Array(1 << (24 - DIST_PAGE_BITS));
+
+function distPage(key) {
+  let page = distPages[key >>> DIST_PAGE_BITS];
+  if (page === undefined) {
+    page = new Float64Array(DIST_PAGE_SIZE).fill(NaN);
+    distPages[key >>> DIST_PAGE_BITS] = page;
+  }
+  return page;
+}
 
 // Helper function to encode a color [r, g, b] into a single integer
 function encodeColor(color) {
   return (color[0] << 16) | (color[1] << 8) | color[2];
 }
 
-// Optimized color distance function with memoization
-// Uses multiplication instead of exponentiation for better performance
-// Supports early exit when distance exceeds threshold
-function colorDistSq(a, b, threshold = Infinity) {
-  // Early exit for identical colors (distance is 0)
+// Squared color distance through the shared cache (see note above).
+function colorDistSq(a, b) {
+  // Identical colors are distance 0 and never touch the cache
   if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) {
     return 0;
   }
-
-  // Create cache key by encoding both colors
-  const encodedA = encodeColor(a);
-  const encodedB = encodeColor(b);
-  // Ensure consistent ordering for cache key (smaller first to avoid duplicates)
-  const key = encodedA < encodedB ? (encodedA << 32) | encodedB : (encodedB << 32) | encodedA;
-
-  // Check cache first
-  if (colorDistCache.has(key)) {
-    cacheHits++;
-    return colorDistCache.get(key);
-  }
-
-  cacheMisses++;
-
-  // Calculate distance using multiplication instead of ** operator
+  const key = encodeColor(a) | encodeColor(b);
+  const page = distPage(key);
+  const slot = key & DIST_PAGE_MASK;
+  const cached = page[slot];
+  if (cached === cached) return cached; // not NaN: already set
   const dr = a[0] - b[0];
   const dg = a[1] - b[1];
   const db = a[2] - b[2];
-
-  // Early exit if we can determine distance exceeds threshold
-  // This is useful when we only need to know if distance is below a certain value
   const dist = dr * dr + dg * dg + db * db;
-
-  // Cache the result
-  colorDistCache.set(key, dist);
-
+  page[slot] = dist;
   return dist;
 }
 
-// Function to clear the color distance cache (call between image generations)
+// Index of the closest color in the whole list, scanning in order and keeping
+// the first strict minimum. Same result as calling colorDistSq for every j,
+// with the cache lookup inlined because this loop is the hot path.
+function closestColorExhaustive(colorList, avg) {
+  const a0 = avg[0], a1 = avg[1], a2 = avg[2];
+  const encAvg = (a0 << 16) | (a1 << 8) | a2;
+  let bestIdx = 0, bestDist = Infinity;
+  for (let j = 0, n = colorList.length; j < n; j++) {
+    const c = colorList[j];
+    const c0 = c[0], c1 = c[1], c2 = c[2];
+    let dist;
+    if (c0 === a0 && c1 === a1 && c2 === a2) {
+      dist = 0;
+    } else {
+      const key = ((c0 << 16) | (c1 << 8) | c2) | encAvg;
+      let page = distPages[key >>> DIST_PAGE_BITS];
+      if (page === undefined) page = distPage(key);
+      const slot = key & DIST_PAGE_MASK;
+      dist = page[slot];
+      if (dist !== dist) {
+        const dr = c0 - a0, dg = c1 - a1, db = c2 - a2;
+        dist = dr * dr + dg * dg + db * db;
+        page[slot] = dist;
+      }
+    }
+    if (dist < bestDist) { bestDist = dist; bestIdx = j; }
+  }
+  return bestIdx;
+}
+
+// Clear the distance cache between images
 function clearColorDistCache() {
-  colorDistCache.clear();
-  cacheHits = 0;
-  cacheMisses = 0;
+  distPages = new Array(1 << (24 - DIST_PAGE_BITS));
 }
 
 // ─── Improved color sampling ───
@@ -657,10 +685,15 @@ function drawTraceSegment(buffer, W, H, x0, y0, x1, y1, half, col) {
   }
 }
 
-// Render the full trace into a transparent RGBA buffer.
+// Render the full trace into a transparent RGBA buffer. With opts.geometry set,
+// also return every drawn segment (pixel coordinates) and its color, so the PDF
+// export can draw the same line as vector paths. With no buffer, only the
+// geometry is computed (the PDF needs no pixels).
 function renderTrace(buffer, W, H, opts) {
   const { curveType, seed, gradientMap, traceStroke, traceDensity } = opts;
-  buffer.fill(0); // transparent background
+  const segments = opts.geometry ? [] : null;
+  const colors = opts.geometry ? [] : null;
+  if (buffer) buffer.fill(0); // transparent background
   const G = snapTraceGrid(curveType, traceDensity && traceDensity > 0 ? traceDensity : 32);
   const seq = buildTraceSequence(curveType, G, seed || 1);
   const pad = Math.round(Math.min(W, H) * 0.06);
@@ -683,13 +716,22 @@ function renderTrace(buffer, W, H, opts) {
     const gridDist = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
     if (gridDist <= maxJump) {
       const col = sampleTraceColor(palette, i / (M - 1));
-      drawTraceSegment(buffer, W, H,
-        pad + a[0] * spanX, pad + a[1] * spanY,
-        pad + b[0] * spanX, pad + b[1] * spanY,
-        half, col);
+      if (buffer) {
+        drawTraceSegment(buffer, W, H,
+          pad + a[0] * spanX, pad + a[1] * spanY,
+          pad + b[0] * spanX, pad + b[1] * spanY,
+          half, col);
+      }
+      if (segments) {
+        segments.push(pad + a[0] * spanX, pad + a[1] * spanY, pad + b[0] * spanX, pad + b[1] * spanY);
+        colors.push(Math.round(col[0]), Math.round(col[1]), Math.round(col[2]));
+      }
     }
     if ((i & 2047) === 0) self.postMessage({ progress: Math.round((i / M) * 90) });
   }
+  return segments
+    ? { width: W, height: H, lineWidth: half * 2, segments: new Float64Array(segments), colors: new Uint8Array(colors) }
+    : null;
 }
 
 // ─── State ───
@@ -736,7 +778,9 @@ self.onmessage = function (e) {
       // Trace (line) mode
       renderMode = 'fill',
       traceStroke = 1,
-      traceDensity = 0
+      traceDensity = 0,
+      traceGeometry = false,
+      traceGeometryOnly = false
     } = e.data;
 
     const outputWidth = exactOutputSize || width;
@@ -761,6 +805,19 @@ self.onmessage = function (e) {
       return;
     }
 
+    // A trace PDF needs only the line's geometry: skip the 4096 px raster.
+    if (renderMode === 'trace' && traceGeometryOnly) {
+      const geometry = renderTrace(null, outputWidth, outputHeight, {
+        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: true
+      });
+      self.postMessage({ progress: 100 });
+      self.postMessage({
+        geometry,
+        metadata: { width: outputWidth, height: outputHeight, colorSpace, patternComplexity, transparent: true, dpi }
+      });
+      return;
+    }
+
     const processingSize = patternComplexity >= 4096 ? patternComplexity : Math.min(4096, patternComplexity * 2);
     const buffer = new Uint8ClampedArray(outputWidth * outputHeight * 4);
 
@@ -772,8 +829,8 @@ self.onmessage = function (e) {
 
     // ─── Trace (line) mode: stroke the curve and return; bypass the fill engine ───
     if (renderMode === 'trace') {
-      renderTrace(buffer, outputWidth, outputHeight, {
-        curveType, seed, gradientMap, traceStroke, traceDensity
+      const geometry = renderTrace(buffer, outputWidth, outputHeight, {
+        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: traceGeometry
       });
       self.postMessage({ progress: 100 });
       const traceMeta = {
@@ -781,11 +838,11 @@ self.onmessage = function (e) {
         patternComplexity, transparent: true, dpi
       };
       try {
-        self.postMessage({ buffer, metadata: traceMeta }, [buffer.buffer]);
+        self.postMessage({ buffer, metadata: traceMeta, geometry }, [buffer.buffer]);
       } catch (err) {
         const copy = new Uint8ClampedArray(buffer.length);
         copy.set(buffer);
-        self.postMessage({ buffer: copy.buffer, metadata: traceMeta }, [copy.buffer]);
+        self.postMessage({ buffer: copy.buffer, metadata: traceMeta, geometry }, [copy.buffer]);
       }
       return;
     }
@@ -1004,7 +1061,9 @@ self.onmessage = function (e) {
 
     const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     const maxIterationsPerBatch = isExport ? 2000 : 10000;
-    const progressUpdateInterval = isExport ? 500 : 1000;
+    // On-screen plots send a live frame about eight times a second so the field
+    // visibly grows; exports only report progress. Neither changes the pixels.
+    const progressUpdateInterval = isExport ? 500 : 120;
     let iterations = 0;
 
     // ─── Growth-Mode Specific Setup ───
@@ -1283,10 +1342,7 @@ self.onmessage = function (e) {
             const useExhaustive = totalPixels <= 262144;
             const searchSize = useExhaustive ? colorList.length : Math.min(colorList.length, colorSampleSize);
             if (useExhaustive) {
-              for (let j = 0; j < colorList.length; j++) {
-                const dist = colorDistSq(colorList[j], avg);
-                if (dist < bestDist) { bestDist = dist; bestIdx = j; }
-              }
+              bestIdx = closestColorExhaustive(colorList, avg);
             } else {
               bestIdx = pickClosestColorFromSample(colorList, avg, mainRand, searchSize);
             }
@@ -1366,8 +1422,7 @@ self.onmessage = function (e) {
         const now = Date.now();
         if (now - lastProgressUpdate > progressUpdateInterval) {
           const progressPercent = Math.min(100, Math.floor((filledPixels / totalPixels) * 100));
-          const previewInterval = Math.max(5, Math.floor(100 / 20));
-          const shouldSendPreview = !allRGBMode && (progressPercent % previewInterval === 0 || progressPercent < 10);
+          const shouldSendPreview = !allRGBMode && !exportMode;
           if (shouldSendPreview && progressPercent > 0) {
             const previewBuffer = buffer.slice();
             self.postMessage({

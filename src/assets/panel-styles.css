@@ -37,13 +37,14 @@
 
 .action-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   width: 100%;
   margin-top: 1rem;
 }
 
 .action-buttons > * {
-  flex: 1;
+  flex: 1 1 9rem;
 }
 
 /* ---- Controls console ----------------------------------------- */
@@ -162,6 +163,7 @@
 }
 
 .section-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -172,6 +174,13 @@
   cursor: pointer;
   color: var(--ink);
   text-align: left;
+}
+
+/* 44px tap target around the 25px row, without changing how it looks */
+.section-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
 }
 
 .section-chevron {
@@ -309,22 +318,26 @@
   margin-bottom: 0;
 }
 
-/* Range slider - a measured track with a pen-nib thumb */
+/* Range slider - a measured track with a pen-nib thumb. The input is a
+   44px tap target with the 2px track painted through its middle; the margins
+   put the track and the next row exactly where the old 2px input had them. */
 .control-range {
+  --track: var(--line-strong);
   -webkit-appearance: none;
   appearance: none;
+  display: block;
   width: 100%;
-  height: 2px;
-  background: var(--line-strong);
+  height: 44px;
+  background: linear-gradient(var(--track), var(--track)) center / 100% 2px no-repeat;
   outline: none;
   padding: 0;
-  margin: 0.9rem 0 0.4rem;
+  margin: -5px 0 -13.4px;
   transition: background var(--transition-fast);
   cursor: pointer;
 }
 
 .control-range:hover {
-  background: var(--ink-2);
+  --track: var(--ink-2);
 }
 
 .control-range::-webkit-slider-thumb {
@@ -341,6 +354,15 @@
 .control-range::-webkit-slider-thumb:hover {
   transform: scaleY(1.15);
   background: var(--accent-strong);
+}
+
+/* The input itself has no outline (it is 44px tall); keyboard focus rings the thumb */
+.control-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
+}
+
+.control-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
 }
 
 .control-range::-moz-range-thumb {
@@ -718,6 +740,48 @@ kbd {
   display: flex;
   gap: 0.75rem;
   margin-top: 0.75rem;
+}
+
+/* Plate / Image only - a small two-way switch, same language as .mode-toggle */
+.export-style {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--control-edge);
+  margin-top: 0.75rem;
+}
+
+.export-style-seg {
+  min-height: 36px;
+  padding: 0.4rem 0.6rem;
+  background: var(--paper);
+  color: var(--ink-2);
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.export-style-seg + .export-style-seg {
+  border-left: 1px solid var(--line-strong);
+}
+
+.export-style-seg:hover:not(.is-active):not(:disabled) {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.export-style-seg.is-active {
+  background: var(--ink);
+  color: var(--table);
+}
+
+.export-style-seg:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .export-note {
@@ -1823,7 +1887,11 @@ details .tooltip-wrapper .tooltip {
 }
 
 .control-range {
-  background: var(--control-edge);
+  --track: var(--control-edge);
+}
+
+.control-range:hover {
+  --track: var(--ink-2);
 }
 
 /* Help tooltips reachable by keyboard, not just hover */

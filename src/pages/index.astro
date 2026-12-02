@@ -103,7 +103,7 @@ function altBody(name: string, alt: string) {
 
       <div class="hero-copy">
         <p class="eyebrow">Generative art studio</p>
-        <h1 id="art-index-title" class="hero-title">Algorithmic<br />Art Gallery</h1>
+        <h1 id="art-index-title" class="hero-title">Algorithmic <br />Art Gallery</h1>
         <p class="hero-lead">
           Make artwork from space-filling curves, growth modes, color, symmetry,
           and seeds. Every saved piece regenerates exactly from its settings, then
@@ -113,7 +113,7 @@ function altBody(name: string, alt: string) {
           <div><dt>Author</dt><dd>Jonathan R. Reed</dd></div>
           <div><dt>Method</dt><dd>Hilbert · Morton</dd></div>
           <div><dt>Output</dt><dd>PNG · PDF · 4096²</dd></div>
-          <div><dt>Rev</dt><dd>2026.04.21</dd></div>
+          <div><dt>Rev</dt><dd>2026.12.02</dd></div>
         </dl>
         <div class="hero-cta-group">
           <a href="#generator" class="btn-accent">Start plotting</a>
@@ -178,32 +178,103 @@ function altBody(name: string, alt: string) {
     </div>
 
     <div class="generator-container">
-      <GenerationPage client:only="react" />
+      <GenerationPage client:only="react">
+        {/* Shown until the island hydrates. Same shell classes as the real
+            generator, sized to it, so nothing jumps when it arrives. */}
+        <div slot="fallback" class="main-container gen-fallback" id="gen-fallback">
+          <div class="controls-wrapper">
+            <div class="panel-container gen-fallback-panel" aria-hidden="true"></div>
+          </div>
+          <div class="preview-wrapper">
+            <div class="preview-container">
+              <div class="preview-canvas-frame">
+                <div class="preview-plate crop">
+                  <span class="crop-tr"></span><span class="crop-bl"></span>
+                  <div class="preview-canvas-viewport gen-fallback-plate" role="status">
+                    <p class="gen-fallback-text mono">
+                      Setting up the plotter<span class="gen-fallback-cursor">_</span>
+                    </p>
+                    <div class="gen-fallback-stalled" hidden>
+                      <p>The generator has not loaded. The connection may have stalled.</p>
+                      <button type="button" class="btn-accent" data-reload>Reload</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="gen-fallback-rest" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </GenerationPage>
     </div>
   </section>
 </BaseLayout>
 
 <script is:inline>
   (function () {
-    // Dismiss the intro loader robustly, independent of astro:page-load (which
-    // can be missed on a cold first load with a client:only island). Runs now,
-    // during parse: hides the moment the React generator signals ready, with a
-    // hard timeout so the overlay can never get stuck.
-    (function dismissLoader() {
-      var loader = document.getElementById("art-loader");
-      if (!loader) return;
-      var hide = function () {
-        if (loader.dataset.done) return;
-        loader.dataset.done = "1";
-        loader.classList.add("fade-out");
-        setTimeout(function () { loader.style.display = "none"; }, 500);
-      };
-      window.addEventListener("aag-generator-ready", hide, { once: true });
-      setTimeout(hide, 3000);
-    })();
-
+    // The client router runs this inline script once per browser session and
+    // skips it when the visitor comes back to this page. So nothing here may
+    // act on the first page only: everything is wired per visit, on
+    // astro:page-load, bound to the elements of the page on screen, and torn
+    // down on astro:before-swap.
     if (window.__aagIndex) return;
     window.__aagIndex = true;
+
+    var cleanups = [];
+    function onLeave(fn) { cleanups.push(fn); }
+    document.addEventListener("astro:before-swap", function () {
+      while (cleanups.length) {
+        try { cleanups.pop()(); } catch (err) {}
+      }
+    });
+
+    // The intro loader and the generator's placeholder. The island replaces
+    // the placeholder when it mounts, so "ready" is read from the page itself
+    // as well as from the generator's event, which may fire before this runs.
+    function wireGenerator() {
+      var section = document.getElementById("generator");
+      if (!section || section.dataset.wired) return;
+      section.dataset.wired = "1";
+      var loader = document.getElementById("art-loader");
+      var fallback = document.getElementById("gen-fallback");
+      var timers = [];
+      var isReady = function () { return !fallback || !fallback.isConnected; };
+
+      var hide = function () {
+        if (!loader || loader.dataset.done) return;
+        loader.dataset.done = "1";
+        loader.classList.add("fade-out");
+        timers.push(setTimeout(function () { loader.style.display = "none"; }, 500));
+      };
+      var onReady = function () { hide(); };
+      window.addEventListener("aag-generator-ready", onReady);
+      if (isReady()) hide();
+      // Hard stop, so the overlay can never stay up.
+      timers.push(setTimeout(hide, 3000));
+
+      // If the island has not mounted after 8 s (slow or stalled script),
+      // say so in the placeholder and offer a reload.
+      timers.push(setTimeout(function () {
+        if (isReady()) return;
+        var text = fallback.querySelector(".gen-fallback-text");
+        var stalled = fallback.querySelector(".gen-fallback-stalled");
+        if (text) text.hidden = true;
+        if (stalled) {
+          stalled.hidden = false;
+          var btn = stalled.querySelector("[data-reload]");
+          if (btn) btn.addEventListener("click", function () { location.reload(); });
+        }
+      }, 8000));
+
+      onLeave(function () {
+        window.removeEventListener("aag-generator-ready", onReady);
+        timers.forEach(clearTimeout);
+      });
+    }
+
+    // Run now for a cold load (the elements are already parsed above), and on
+    // every later visit through the client router.
+    wireGenerator();
 
     function initIndex() {
       // Under reduced-motion, remove the SMIL plotter head entirely so its
@@ -283,27 +354,37 @@ function altBody(name: string, alt: string) {
           const size = canvas ? canvas.width : 128;
           worker.onmessage = (e) => {
             if (e.data.error) { card.dataset.rendered = "1"; return pump(worker); }
-            if (e.data.buffer && !e.data.preview) {
-              try {
-                const buf = new Uint8ClampedArray(e.data.buffer);
-                canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
-                card.classList.add("is-rendered");
-              } catch (err) {}
+            if (!e.data.buffer) return;
+            // Live frames show the field growing, so the box is never blank
+            // on a slow device; the last message is the finished piece.
+            try {
+              const buf = new Uint8ClampedArray(e.data.buffer);
+              canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
+              card.classList.add("is-rendered");
+            } catch (err) {}
+            if (!e.data.preview) {
               card.dataset.rendered = "1";
               pump(worker);
             }
           };
           worker.postMessage({ ...params, width: size, height: size, patternComplexity: params.patternSize || size, previewMode: true });
         };
+        const workers = [];
         for (let k = 0; k < POOL; k++) {
           let w = null;
           try { w = new Worker("/worker/color-mapper.js"); } catch (err) { w = null; }
-          if (w) pump(w);
+          if (w) { workers.push(w); pump(w); }
         }
+        // Leaving mid-plot: stop the thumbnail workers; a return visit plots
+        // the new page's cards from the start.
+        onLeave(function () { workers.forEach(function (w) { w.terminate(); }); });
       }
     }
 
-    document.addEventListener("astro:page-load", initIndex);
+    document.addEventListener("astro:page-load", function () {
+      wireGenerator();
+      initIndex();
+    });
   })();
 </script>
 
@@ -672,6 +753,63 @@ function altBody(name: string, alt: string) {
     width: 100%;
   }
 
+  /* ---- Placeholder until the generator island hydrates ---- */
+  .gen-fallback-panel {
+    min-height: 1322px;
+  }
+
+  .gen-fallback-plate {
+    aspect-ratio: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 1.5rem;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  .gen-fallback-text {
+    margin: 0;
+    font-size: 0.74rem;
+    color: var(--ink-2);
+  }
+
+  .gen-fallback-cursor {
+    color: var(--accent);
+    animation: blink 1s step-end infinite;
+  }
+
+  .gen-fallback-stalled p {
+    margin: 0 0 1rem;
+    max-width: 30ch;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+    color: var(--ink);
+  }
+
+  .gen-fallback-stalled[hidden],
+  .gen-fallback-text[hidden] {
+    display: none;
+  }
+
+  /* export block + action row + note, which sit under the plate */
+  .gen-fallback-rest {
+    min-height: 365px;
+  }
+
+  @media (max-width: 480px) {
+    .gen-fallback-panel {
+      min-height: 1314px;
+    }
+    .gen-fallback-rest {
+      min-height: 450px;
+    }
+  }
+
   .art-loader {
     position: fixed;
     inset: 0;
@@ -755,7 +893,8 @@ function altBody(name: string, alt: string) {
       animation: none;
       stroke-dashoffset: 0;
     }
-    .loader-cursor {
+    .loader-cursor,
+    .gen-fallback-cursor {
       animation: none;
     }
     .plotter-head {
