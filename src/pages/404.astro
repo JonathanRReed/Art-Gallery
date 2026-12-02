@@ -1,0 +1,125 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout
+  title="Nothing plotted here | Algorithmic Art Gallery"
+  description="This address has no recipe, so there is nothing to draw."
+  noindex
+>
+  <section class="lost" aria-labelledby="lost-title">
+    <div class="lost-sheet crop">
+      <span class="crop-tr"></span><span class="crop-bl"></span>
+      <figure class="lost-plot">
+        <svg class="lost-bed" viewBox="0 0 200 200" aria-hidden="true">
+          <rect x="10" y="10" width="180" height="180" fill="none" stroke="var(--line-strong)" stroke-width="0.5" />
+          <g stroke="var(--accent)" stroke-width="1">
+            <line x1="93" y1="100" x2="107" y2="100" />
+            <line x1="100" y1="93" x2="100" y2="107" />
+          </g>
+          <circle cx="100" cy="100" r="3" fill="none" stroke="var(--ink)" stroke-width="1" />
+        </svg>
+        <figcaption class="lost-tag">
+          <span class="mono">FIG.404</span>
+          <span>Empty plot bed · 0 cells</span>
+        </figcaption>
+      </figure>
+      <div class="lost-copy">
+        <p class="eyebrow">Error 404</p>
+        <h1 id="lost-title" class="lost-title">Nothing plotted here.</h1>
+        <p class="lost-lead">
+          There is no recipe at this address, so there is nothing to draw.
+        </p>
+        <div class="lost-actions">
+          <a href="/#generator" class="btn-accent">Open the generator</a>
+          <a href="/gallery/" class="btn">View the gallery</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .lost {
+    width: 100%;
+    max-width: var(--page-max);
+    margin: clamp(1.5rem, 5vw, 3.5rem) auto 0;
+    padding-inline: var(--gutter);
+    box-sizing: border-box;
+  }
+
+  .lost-sheet {
+    background: var(--paper);
+    border: var(--surface-border);
+    display: grid;
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr);
+    gap: clamp(1.5rem, 4vw, 3rem);
+    padding: clamp(1.5rem, 4vw, 3rem);
+    align-items: center;
+  }
+
+  .lost-plot {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .lost-bed {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    display: block;
+  }
+
+  .lost-tag {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+  }
+
+  .lost-tag .mono {
+    color: var(--accent-strong);
+    font-size: 0.68rem;
+    letter-spacing: 0.1em;
+  }
+
+  .lost-title {
+    font-family: var(--font-display);
+    font-size: clamp(2.25rem, 6vw, 4.25rem);
+    font-weight: 480;
+    line-height: 1;
+    letter-spacing: -0.03em;
+    margin: 0.9rem 0 1rem;
+  }
+
+  .lost-lead {
+    max-width: 44ch;
+    color: var(--ink-2);
+    font-size: 1.05rem;
+    line-height: 1.7;
+    margin: 0 0 1.6rem;
+  }
+
+  .lost-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.7rem;
+  }
+
+  @media (max-width: 720px) {
+    .lost-sheet {
+      grid-template-columns: 1fr;
+    }
+    .lost-plot {
+      max-width: 240px;
+    }
+  }
+</style>
