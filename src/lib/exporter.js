@@ -2,8 +2,8 @@
 //
 // Color field: the plotted buffer scaled up by a whole number with
 //   nearest-neighbour sampling, so the file matches the preview cell for cell.
-// Line trace: the worker re-plots the curve at 4096 px; the PDF draws the same
-//   segments as vector paths.
+// Line trace: the worker re-plots the curve at 4096 px for the PNG; the PDF
+//   asks only for the curve's segments and draws them as vector paths.
 // AllRGB: the 4096 px buffer as it is.
 //
 // "Plate" wraps the artwork in a paper sheet with registration marks and a
@@ -81,7 +81,7 @@ function runWorker(message, timeoutMs) {
     worker.onmessage = (e) => {
       const d = e.data || {};
       if (d.error) return finish(reject, new Error(d.error));
-      if (d.preview || !d.buffer) return; // progress ticks and live frames
+      if (d.preview || !(d.buffer || d.geometry)) return; // progress ticks and live frames
       finish(resolve, d);
     };
     worker.postMessage(message);
@@ -92,7 +92,7 @@ function runWorker(message, timeoutMs) {
  * Build the artwork pixels for an export from the piece that was plotted:
  * { pixels: Uint8ClampedArray, size, transparent, geometry? }.
  */
-export async function buildArtwork(piece, workerMessage, { geometry = false } = {}) {
+export async function buildArtwork(piece, workerMessage, { geometryOnly = false } = {}) {
   const { recipe, buffer, width } = piece;
   if (recipe.renderMode === 'trace') {
     const d = await runWorker({
@@ -102,11 +102,15 @@ export async function buildArtwork(piece, workerMessage, { geometry = false } = 
       exportMode: true,
       exactOutputSize: EXPORT_SIZE,
       previewMode: false,
-      traceGeometry: geometry,
+      traceGeometryOnly: geometryOnly,
     }, 120000);
+    if (geometryOnly) {
+      if (!d.geometry || !d.geometry.segments?.length) throw new Error('The plotter returned no line to draw.');
+      return { pixels: null, size: EXPORT_SIZE, transparent: true, geometry: d.geometry };
+    }
     const pixels = d.buffer instanceof ArrayBuffer ? new Uint8ClampedArray(d.buffer) : d.buffer;
     if (pixels.length !== EXPORT_SIZE * EXPORT_SIZE * 4) throw new Error('The re-plotted line came back the wrong size.');
-    return { pixels, size: EXPORT_SIZE, transparent: true, geometry: d.geometry || null };
+    return { pixels, size: EXPORT_SIZE, transparent: true, geometry: null };
   }
   if (recipe.allRGBMode) {
     if (width !== EXPORT_SIZE || buffer.length !== EXPORT_SIZE * EXPORT_SIZE * 4) {
@@ -126,7 +130,15 @@ const PLATE_H = Math.round((PLATE_W * 11) / 8.5); // US Letter proportions, so t
 const MARGIN = 384;
 const ART = 4096;
 const COLS = 4;
-const ROW_H = 190;
+const ROW_H = 200;
+// Type sizes in plate pixels (the PDF prints the sheet 8.5 in wide, so 50 px is
+// about 6.3 pt): labels and the colophon stay legible on a printed page.
+const T = { fig: 56, caption: 52, title: 176, label: 50, value: 66, valueMin: 40, colophon: 48 };
+// The colophon sits on the bottom margin whatever the length of the title
+// block, so a short block leaves an even margin, not a stray band.
+const COLOPHON_Y = PLATE_H - 240;
+const LABEL_Y = 76; // baselines inside a title-block cell
+const VALUE_Y = 160;
 
 function plateLayout(art, rows) {
   // A field that does not divide 4096 exports a little smaller; centre it in the 4096 frame.
@@ -134,9 +146,9 @@ function plateLayout(art, rows) {
   const artX = MARGIN + inset;
   const artY = MARGIN + inset;
   const artBottom = MARGIN + ART;
-  const captionY = artBottom + 140;
-  const titleY = captionY + 210;
-  const tableY = titleY + 90;
+  const captionY = artBottom + 150;
+  const titleY = captionY + 200;
+  const tableY = titleY + 80;
   const colW = ART / COLS;
   const cells = rows.map(([label, value], i) => {
     const col = i % COLS;
@@ -166,12 +178,18 @@ function cropMarks(frame) {
   ];
 }
 
-export function plateRows(recipe, outputLabel) {
-  return [...recipeRows(recipe), ['Author', 'Jonathan R. Reed'], ['Output', outputLabel]];
+// The last cell names the artwork itself (not the sheet around it).
+export function plateRows(recipe, artworkLabel) {
+  return [...recipeRows(recipe), ['Author', 'Jonathan R. Reed'], ['Artwork', artworkLabel]];
 }
 
+const COLOPHON = 'art.jonathanrreed.com';
+const COLOPHON_NOTE = 'Regenerates exactly from this recipe';
+
 export function figCaption(recipe, art) {
-  if (recipe.renderMode === 'trace') return 'Re-plotted at 4096 px from the recipe';
+  if (recipe.renderMode === 'trace') {
+    return art.geometry ? 'Drawn as vector paths from the recipe' : 'Re-plotted at 4096 px from the recipe';
+  }
   if (recipe.allRGBMode) return 'Every RGB color, once';
   const factor = art.size / recipe.previewSize;
   return `${recipe.previewSize} px plot, each pixel drawn ${factor} px square`;
@@ -182,7 +200,7 @@ export function figCaption(recipe, art) {
 /** Load the faces the plate uses before drawing; falls back quietly after 4 s. */
 export async function loadPlateFonts() {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
-  const faces = ['400 40px "IBM Plex Mono"', '500 60px "IBM Plex Mono"', '480 176px Fraunces'];
+  const faces = ['400 50px "IBM Plex Mono"', '500 66px "IBM Plex Mono"', '480 176px Fraunces'];
   const loads = Promise.all(faces.map((f) => document.fonts.load(f).catch(() => null)));
   await Promise.race([loads, new Promise((r) => setTimeout(r, 4000))]);
 }
@@ -201,23 +219,34 @@ function drawTracked(ctx, text, x, y, tracking, align = 'left') {
   }
 }
 
-function makeCanvas(w, h) {
+function makeCanvas(w, h, tooLarge) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('This browser cannot make a canvas this large. Try Image only.');
+  if (!ctx) throw new Error(tooLarge);
   // Some browsers hand back a context for an oversized canvas that silently draws nothing.
   ctx.fillStyle = '#010203';
   ctx.fillRect(w - 1, h - 1, 1, 1);
   const probe = ctx.getImageData(w - 1, h - 1, 1, 1).data;
-  if (probe[0] !== 1 || probe[2] !== 3) throw new Error('This browser cannot make a canvas this large. Try Image only.');
+  if (probe[0] !== 1 || probe[2] !== 3) {
+    releaseCanvas(canvas);
+    throw new Error(tooLarge);
+  }
   ctx.clearRect(w - 1, h - 1, 1, 1);
   return { canvas, ctx };
 }
 
+// Give a large canvas's memory back now instead of whenever it is collected.
+function releaseCanvas(canvas) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
+const SHEET_TOO_LARGE = 'This browser cannot make a canvas as large as the plate sheet. The PDF plate and the Image only PNG still work here.';
+
 function artCanvas(art) {
-  const { canvas, ctx } = makeCanvas(art.size, art.size);
+  const { canvas, ctx } = makeCanvas(art.size, art.size, `This browser cannot make a ${art.size} px canvas, so it cannot encode the artwork as an image.`);
   ctx.putImageData(new ImageData(art.pixels, art.size, art.size), 0, 0);
   return canvas;
 }
@@ -229,25 +258,38 @@ function canvasBlob(canvas) {
 }
 
 export async function artworkPNG(art) {
-  return canvasBlob(artCanvas(art));
+  const canvas = artCanvas(art);
+  try {
+    return await canvasBlob(canvas);
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
 export async function platePNG(art, recipe, title) {
   await loadPlateFonts();
-  const rows = plateRows(recipe, `${art.size} × ${art.size} PNG`);
+  const rows = plateRows(recipe, `${art.size} × ${art.size} px`);
   const L = plateLayout(art, rows);
-  const { canvas, ctx } = makeCanvas(PLATE_W, PLATE_H);
+  const { canvas, ctx } = makeCanvas(PLATE_W, PLATE_H, SHEET_TOO_LARGE);
 
   ctx.fillStyle = C.paper;
   ctx.fillRect(0, 0, PLATE_W, PLATE_H);
 
-  // Art bed: traces are transparent and sit on the inset paper, like the preview.
   if (art.transparent) {
+    // Art bed: traces are transparent and sit on the inset paper, like the
+    // preview, so they are composited through a canvas released right after.
     ctx.fillStyle = C.paper2;
     ctx.fillRect(L.frame.x, L.frame.y, L.frame.size, L.frame.size);
+    const layer = artCanvas(art);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(layer, L.artX, L.artY);
+    releaseCanvas(layer);
+  } else {
+    // Opaque artwork goes straight into the sheet: no second 4096 px canvas.
+    ctx.putImageData(new ImageData(art.pixels, art.size, art.size), L.artX, L.artY);
   }
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(artCanvas(art), L.artX, L.artY);
+  // The sheet holds the pixels now; let the buffer go before encoding.
+  art.pixels = null;
 
   ctx.strokeStyle = C.rule;
   ctx.lineWidth = 4;
@@ -257,21 +299,24 @@ export async function platePNG(art, recipe, title) {
 
   ctx.textBaseline = 'alphabetic';
   // FIG.01 caption, as under the hero plot
-  ctx.font = `500 52px ${MONO}`;
+  ctx.font = `500 ${T.fig}px ${MONO}`;
   ctx.fillStyle = C.accentStrong;
   drawTracked(ctx, 'FIG.01', MARGIN, L.captionY, 7);
   const figW = trackedWidth(ctx, 'FIG.01', 7);
-  ctx.font = `400 46px ${MONO}`;
+  ctx.font = `400 ${T.caption}px ${MONO}`;
   ctx.fillStyle = C.ink2;
   drawTracked(ctx, figCaption(recipe, art).toUpperCase(), MARGIN + figW + 56, L.captionY, 4);
 
-  // Title and colophon
-  ctx.font = `480 176px ${DISPLAY}`;
+  // Title
+  ctx.font = `480 ${T.title}px ${DISPLAY}`;
   ctx.fillStyle = C.ink;
   ctx.fillText(title, MARGIN - 6, L.titleY);
-  ctx.font = `400 46px ${MONO}`;
+
+  // Colophon on the bottom margin
+  ctx.font = `400 ${T.colophon}px ${MONO}`;
   ctx.fillStyle = C.ink3;
-  drawTracked(ctx, 'art.jonathanrreed.com', PLATE_W - MARGIN, L.titleY, 2, 'right');
+  drawTracked(ctx, COLOPHON, MARGIN, COLOPHON_Y, 2);
+  drawTracked(ctx, COLOPHON_NOTE.toUpperCase(), PLATE_W - MARGIN, COLOPHON_Y, 5, 'right');
 
   // Title block
   ctx.strokeStyle = C.rule;
@@ -280,20 +325,24 @@ export async function platePNG(art, recipe, title) {
   ctx.lineWidth = 4;
   ctx.strokeRect(MARGIN, L.tableY, ART, L.tableH);
   for (const cell of L.cells) {
-    ctx.font = `400 40px ${MONO}`;
+    ctx.font = `400 ${T.label}px ${MONO}`;
     ctx.fillStyle = C.ink3;
-    drawTracked(ctx, cell.label.toUpperCase(), cell.x + 48, cell.y + 72, 6.4);
-    let size = 60;
+    drawTracked(ctx, cell.label.toUpperCase(), cell.x + 48, cell.y + LABEL_Y, 6.4);
+    let size = T.value;
     ctx.font = `500 ${size}px ${MONO}`;
-    while (size > 36 && ctx.measureText(cell.value).width > cell.w - 96) {
+    while (size > T.valueMin && ctx.measureText(cell.value).width > cell.w - 96) {
       size -= 2;
       ctx.font = `500 ${size}px ${MONO}`;
     }
     ctx.fillStyle = C.ink;
-    ctx.fillText(cell.value, cell.x + 48, cell.y + 146);
+    ctx.fillText(cell.value, cell.x + 48, cell.y + VALUE_Y);
   }
 
-  return canvasBlob(canvas);
+  try {
+    return await canvasBlob(canvas);
+  } finally {
+    releaseCanvas(canvas);
+  }
 }
 
 // ── PDF ─────────────────────────────────────────────────────────
@@ -307,22 +356,48 @@ function toBase64(buf) {
   return btoa(bin);
 }
 
-// Embed the site's faces as real text. If a file will not load, fall back to
-// the PDF standard faces (Courier for the mono, Times for the title).
+const FONT_DEADLINE_MS = 4000;
+
+// Fetch a font file, giving up (fetch and body read together) after a deadline.
+async function fetchFont(url) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      ctrl?.abort();
+      reject(new Error('font timed out'));
+    }, FONT_DEADLINE_MS);
+  });
+  const load = (async () => {
+    const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (!res.ok) throw new Error(`font ${res.status}`);
+    return res.arrayBuffer();
+  })();
+  load.catch(() => {}); // the deadline may win; do not leave a stray rejection
+  try {
+    return await Promise.race([load, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Embed the site's faces as real text. If a file will not load in time, fall
+// back to the PDF standard faces (Courier for the mono, Times for the title).
+// The title face is Fraunces instanced at a 24 pt optical size (weight 480):
+// the title prints at about 22 pt, where the display cut's hairlines vanish.
 async function embedFonts(pdf) {
   const want = [
     ['mono', '/fonts/IBMPlexMono-Regular.ttf', 'courier', 'normal'],
     ['monoMedium', '/fonts/IBMPlexMono-Medium.ttf', 'courier', 'bold'],
-    ['display', '/fonts/Fraunces-Display.ttf', 'times', 'normal'],
+    ['display', '/fonts/Fraunces-Print.ttf', 'times', 'normal'],
   ];
   const fonts = {};
   await Promise.all(want.map(async ([role, url, fallback, fallbackStyle]) => {
     fonts[role] = [fallback, fallbackStyle];
     try {
-      const res = await fetch(url);
-      if (!res.ok) return;
+      const data = await fetchFont(url);
       const file = url.split('/').pop();
-      pdf.addFileToVFS(file, toBase64(await res.arrayBuffer()));
+      pdf.addFileToVFS(file, toBase64(data));
       pdf.addFont(file, `aag-${role}`, 'normal');
       fonts[role] = [`aag-${role}`, 'normal'];
     } catch {
@@ -367,6 +442,7 @@ async function pdfArtwork(pdf, art, x, y, size) {
     return;
   }
   const png = new Uint8Array(await (await artworkPNG(art)).arrayBuffer());
+  art.pixels = null; // encoded; the PDF keeps the compressed copy
   pdf.addImage(png, 'PNG', x, y, size, size, 'artwork', 'FAST');
 }
 
@@ -385,8 +461,8 @@ export async function artworkPDF(art) {
 export async function platePDF(art, recipe, title) {
   const pdf = await newPdf();
   const fonts = await embedFonts(pdf);
-  const output = art.geometry ? 'Vector PDF' : `${art.size} × ${art.size} PDF`;
-  const L = plateLayout(art, plateRows(recipe, output));
+  const artwork = art.geometry ? 'Vector paths' : `${art.size} × ${art.size} px`;
+  const L = plateLayout(art, plateRows(recipe, artwork));
   const P = (v) => v * PT_PER_PX;
 
   pdf.setFillColor(C.paper);
@@ -405,14 +481,16 @@ export async function platePDF(art, recipe, title) {
   pdf.setFillColor(C.accent);
   for (const [x, y, w, h] of cropMarks(L.frame)) pdf.rect(P(x), P(y), P(w), P(h), 'F');
 
-  pdfText(pdf, fonts.monoMedium, 52, C.accentStrong, 'FIG.01', MARGIN, L.captionY, 7);
+  pdfText(pdf, fonts.monoMedium, T.fig, C.accentStrong, 'FIG.01', MARGIN, L.captionY, 7);
   pdf.setFont(fonts.monoMedium[0], fonts.monoMedium[1]);
-  pdf.setFontSize(52 * PT_PER_PX);
+  pdf.setFontSize(T.fig * PT_PER_PX);
   const figW = pdf.getTextWidth('FIG.01') / PT_PER_PX + 7 * 5;
-  pdfText(pdf, fonts.mono, 46, C.ink2, figCaption(recipe, art).toUpperCase(), MARGIN + figW + 56, L.captionY, 4);
+  pdfText(pdf, fonts.mono, T.caption, C.ink2, figCaption(recipe, art).toUpperCase(), MARGIN + figW + 56, L.captionY, 4);
 
-  pdfText(pdf, fonts.display, 176, C.ink, title, MARGIN - 6, L.titleY);
-  pdfText(pdf, fonts.mono, 46, C.ink3, 'art.jonathanrreed.com', PLATE_W - MARGIN, L.titleY, 2, 'right');
+  pdfText(pdf, fonts.display, T.title, C.ink, title, MARGIN - 6, L.titleY);
+
+  pdfText(pdf, fonts.mono, T.colophon, C.ink3, COLOPHON, MARGIN, COLOPHON_Y, 2);
+  pdfText(pdf, fonts.mono, T.colophon, C.ink3, COLOPHON_NOTE.toUpperCase(), PLATE_W - MARGIN, COLOPHON_Y, 5, 'right');
 
   pdf.setDrawColor(C.rule);
   pdf.setLineWidth(P(3));
@@ -420,15 +498,15 @@ export async function platePDF(art, recipe, title) {
   pdf.setLineWidth(P(4));
   pdf.rect(P(MARGIN), P(L.tableY), P(ART), P(L.tableH), 'S');
   for (const cell of L.cells) {
-    pdfText(pdf, fonts.mono, 40, C.ink3, cell.label.toUpperCase(), cell.x + 48, cell.y + 72, 6.4);
-    let size = 60;
+    pdfText(pdf, fonts.mono, T.label, C.ink3, cell.label.toUpperCase(), cell.x + 48, cell.y + LABEL_Y, 6.4);
+    let size = T.value;
     pdf.setFont(fonts.monoMedium[0], fonts.monoMedium[1]);
     pdf.setFontSize(size * PT_PER_PX);
-    while (size > 36 && pdf.getTextWidth(cell.value) > P(cell.w - 96)) {
+    while (size > T.valueMin && pdf.getTextWidth(cell.value) > P(cell.w - 96)) {
       size -= 2;
       pdf.setFontSize(size * PT_PER_PX);
     }
-    pdfText(pdf, fonts.monoMedium, size, C.ink, cell.value, cell.x + 48, cell.y + 146);
+    pdfText(pdf, fonts.monoMedium, size, C.ink, cell.value, cell.x + 48, cell.y + VALUE_Y);
   }
 
   pdf.setProperties({ title, author: 'Jonathan R. Reed', creator: 'art.jonathanrreed.com' });

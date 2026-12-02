@@ -687,12 +687,13 @@ function drawTraceSegment(buffer, W, H, x0, y0, x1, y1, half, col) {
 
 // Render the full trace into a transparent RGBA buffer. With opts.geometry set,
 // also return every drawn segment (pixel coordinates) and its color, so the PDF
-// export can draw the same line as vector paths.
+// export can draw the same line as vector paths. With no buffer, only the
+// geometry is computed (the PDF needs no pixels).
 function renderTrace(buffer, W, H, opts) {
   const { curveType, seed, gradientMap, traceStroke, traceDensity } = opts;
   const segments = opts.geometry ? [] : null;
   const colors = opts.geometry ? [] : null;
-  buffer.fill(0); // transparent background
+  if (buffer) buffer.fill(0); // transparent background
   const G = snapTraceGrid(curveType, traceDensity && traceDensity > 0 ? traceDensity : 32);
   const seq = buildTraceSequence(curveType, G, seed || 1);
   const pad = Math.round(Math.min(W, H) * 0.06);
@@ -715,10 +716,12 @@ function renderTrace(buffer, W, H, opts) {
     const gridDist = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
     if (gridDist <= maxJump) {
       const col = sampleTraceColor(palette, i / (M - 1));
-      drawTraceSegment(buffer, W, H,
-        pad + a[0] * spanX, pad + a[1] * spanY,
-        pad + b[0] * spanX, pad + b[1] * spanY,
-        half, col);
+      if (buffer) {
+        drawTraceSegment(buffer, W, H,
+          pad + a[0] * spanX, pad + a[1] * spanY,
+          pad + b[0] * spanX, pad + b[1] * spanY,
+          half, col);
+      }
       if (segments) {
         segments.push(pad + a[0] * spanX, pad + a[1] * spanY, pad + b[0] * spanX, pad + b[1] * spanY);
         colors.push(Math.round(col[0]), Math.round(col[1]), Math.round(col[2]));
@@ -776,7 +779,8 @@ self.onmessage = function (e) {
       renderMode = 'fill',
       traceStroke = 1,
       traceDensity = 0,
-      traceGeometry = false
+      traceGeometry = false,
+      traceGeometryOnly = false
     } = e.data;
 
     const outputWidth = exactOutputSize || width;
@@ -798,6 +802,19 @@ self.onmessage = function (e) {
 
     if (width * height > 16777216) {
       self.postMessage({ error: "Image size too large. Try a smaller export size." });
+      return;
+    }
+
+    // A trace PDF needs only the line's geometry: skip the 4096 px raster.
+    if (renderMode === 'trace' && traceGeometryOnly) {
+      const geometry = renderTrace(null, outputWidth, outputHeight, {
+        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: true
+      });
+      self.postMessage({ progress: 100 });
+      self.postMessage({
+        geometry,
+        metadata: { width: outputWidth, height: outputHeight, colorSpace, patternComplexity, transparent: true, dpi }
+      });
       return;
     }
 

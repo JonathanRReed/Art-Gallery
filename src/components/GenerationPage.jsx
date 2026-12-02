@@ -492,17 +492,22 @@ export default function GenerationPage() {
     const plate = exportStyle === 'plate';
     const what = `${plate ? 'plate' : 'image'} ${format.toUpperCase()}`;
     setExporting(true);
-    updateFeedback('info', piece.recipe.renderMode === 'trace' ? `Re-plotting the line at 4096 px for the ${what}…` : `Building the ${what}…`);
+    const trace = piece.recipe.renderMode === 'trace';
+    updateFeedback('info', trace
+      ? (format === 'pdf' ? `Drawing the line as vector paths for the ${what}…` : `Re-plotting the line at 4096 px for the ${what}…`)
+      : `Building the ${what}…`);
     try {
       const ex = await import('../lib/exporter.js');
-      const art = await ex.buildArtwork(piece, workerMessage, { geometry: format === 'pdf' });
+      // A trace PDF only needs the line's geometry, not a 4096 px raster.
+      const art = await ex.buildArtwork(piece, workerMessage, { geometryOnly: format === 'pdf' });
       const title = plateTitle(piece.recipe);
       let blob;
       if (format === 'png') blob = plate ? await ex.platePNG(art, piece.recipe, title) : await ex.artworkPNG(art);
       else blob = plate ? await ex.platePDF(art, piece.recipe, title) : await ex.artworkPDF(art);
       const r = piece.recipe;
       const kind = r.renderMode === 'trace' ? 'trace' : r.allRGBMode ? 'allrgb' : 'field';
-      const stem = `art-gallery-${r.curveType}-${kind}-${r.seed}-${art.size}px${plate ? '-plate' : ''}`;
+      const sizePart = art.geometry ? 'vector' : `${art.size}px`;
+      const stem = `art-gallery-${r.curveType}-${kind}-${r.seed}-${sizePart}${plate ? '-plate' : ''}`;
       ex.downloadBlob(blob, `${stem}.${format}`);
       if (isMountedRef.current) {
         const detail = format === 'pdf' && art.geometry ? 'vector line' : `${art.size} × ${art.size} px artwork`;
