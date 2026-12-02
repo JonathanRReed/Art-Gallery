@@ -186,8 +186,15 @@ export default function GenerationPage() {
     try {
       const fromLink = recipeFromQuery(window.location.search);
       if (fromLink) {
-        linkRecipeRef.current = applyRecipe(fromLink);
-        setPendingPreset({});
+        const loaded = applyRecipe(fromLink);
+        linkRecipeRef.current = loaded;
+        if (loaded.allRGBMode && loaded.renderMode !== 'trace') {
+          // AllRGB plots all 16.7 million colors and needs a few hundred MB.
+          // A link must not start that on its own; the visitor chooses to.
+          updateFeedback('info', 'Recipe loaded. AllRGB is a heavy plot, so it waits for you: press Generate to plot this piece.');
+        } else {
+          setPendingPreset({});
+        }
         return;
       }
     } catch (error) {
@@ -205,6 +212,44 @@ export default function GenerationPage() {
     } catch (error) {
       console.error('Error restoring regenerate params:', error);
     }
+  }, []);
+
+  // Same-page #links ("Start plotting", "Skip to content") are handled here,
+  // natively. The address bar is rewritten with history.replaceState when a
+  // linked recipe gives way to a new plot, and Astro's client router does not
+  // see that: it would treat "#generator" as another page, swap the document
+  // and throw the piece on screen away.
+  useEffect(() => {
+    const onClick = (e) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+      if (!a || a.target === '_blank' || a.hasAttribute('download')) return;
+      let url;
+      try {
+        url = new URL(a.getAttribute('href'), window.location.href);
+      } catch {
+        return;
+      }
+      const here = window.location;
+      if (url.origin !== here.origin || url.pathname !== here.pathname || url.search !== here.search || !url.hash) return;
+      let target = null;
+      try {
+        target = document.getElementById(decodeURIComponent(url.hash.slice(1)));
+      } catch {
+        return;
+      }
+      if (!target) return;
+      e.preventDefault();
+      target.scrollIntoView();
+      if (target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
+      try {
+        window.history.replaceState(window.history.state, '', here.pathname + here.search + url.hash);
+      } catch {
+        // the address bar is cosmetic here
+      }
+    };
+    window.addEventListener('click', onClick, true);
+    return () => window.removeEventListener('click', onClick, true);
   }, []);
 
   // Home-page preset cards dispatch this with a full recipe: apply it, then plot.

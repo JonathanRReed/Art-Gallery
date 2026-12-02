@@ -119,19 +119,24 @@ export function snapToStep(key, v) {
   return Number((min + Math.round((v - min) / step) * step).toFixed(decimals(step)));
 }
 
-// A valid value for `key`, or undefined. Seeds are always whole numbers: the
-// plotter's random generator reads only the integer part, so a fractional seed
-// is truncated, never passed on (it would index the palette with 1.5).
+// A valid value for `key`, or undefined. New seeds are always whole numbers:
+// the plotter's random generator reads only the integer part, and a fractional
+// seed would index the palette with 1.5. A saved piece keeps the seed it was
+// plotted with, fraction included: a few growth formulas read the seed
+// directly, so truncating it there would regenerate a different piece.
 function numberFor(key, v, restore) {
   if (typeof v !== 'number' || !Number.isFinite(v)) return undefined;
   if (key === 'patternSize') return patternOptions.some((o) => o.value === v) ? v : undefined;
   const r = RANGES[key];
-  if (key === 'seed') v = Math.trunc(v);
+  if (key === 'seed' && !restore) v = Math.trunc(v);
   if (restore && UNBOUNDED_ON_RESTORE.includes(key)) return v;
   if (v < r.min || v > r.max) return undefined;
   if (key === 'previewSize') return v % r.step === 0 ? v : undefined;
-  // Saved pieces keep the value they were plotted with; links land on the step.
-  return restore ? v : snapToStep(key, v);
+  // Saved pieces keep the value they were plotted with. The two typed fields
+  // take any number in range (the box plots 10.25 as 10.25), so a link carries
+  // them exactly; slider values from a link land on the slider's step.
+  if (restore || UNBOUNDED_ON_RESTORE.includes(key)) return v;
+  return snapToStep(key, v);
 }
 
 function normalize(input, restore) {

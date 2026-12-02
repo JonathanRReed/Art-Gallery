@@ -107,7 +107,7 @@ const tooltips = {
     radial: "Eight-fold rotational symmetry radiating from the center point. Slower on large exports.",
   },
   distanceRandomness: "Controls random variation in the distance calculations. Higher values create more organic, less mathematical patterns.",
-  colorSampleSize: "How many colors the plotter compares when it picks each pixel's color on plots larger than 512 px. Every plot here is 512 px or smaller and compares all of them, and exports scale the plot up, so this does not change the picture. It is kept in the recipe so older saved pieces regenerate exactly.",
+  colorSampleSize: "How many colors the plotter compares when it picks each pixel's color on plots larger than 512 px. Color fields here are 512 px or smaller and compare all of them, exports scale the plot up, and AllRGB ignores the setting, so this does not change the picture. It is kept in the recipe so older saved pieces regenerate exactly.",
   previewSize: "Sets the resolution of the preview. Higher values show more detail but take longer to generate.",
   allRGBMode: "When enabled, forces a 4096×4096 AllRGB generation where every RGB color appears exactly once.",
   renderMode: {
