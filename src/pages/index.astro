@@ -212,44 +212,69 @@ function altBody(name: string, alt: string) {
 
 <script is:inline>
   (function () {
-    // Dismiss the intro loader robustly, independent of astro:page-load (which
-    // can be missed on a cold first load with a client:only island). Runs now,
-    // during parse: hides the moment the React generator signals ready, with a
-    // hard timeout so the overlay can never get stuck.
-    (function dismissLoader() {
+    // The client router runs this inline script once per browser session and
+    // skips it when the visitor comes back to this page. So nothing here may
+    // act on the first page only: everything is wired per visit, on
+    // astro:page-load, bound to the elements of the page on screen, and torn
+    // down on astro:before-swap.
+    if (window.__aagIndex) return;
+    window.__aagIndex = true;
+
+    var cleanups = [];
+    function onLeave(fn) { cleanups.push(fn); }
+    document.addEventListener("astro:before-swap", function () {
+      while (cleanups.length) {
+        try { cleanups.pop()(); } catch (err) {}
+      }
+    });
+
+    // The intro loader and the generator's placeholder. The island replaces
+    // the placeholder when it mounts, so "ready" is read from the page itself
+    // as well as from the generator's event, which may fire before this runs.
+    function wireGenerator() {
+      var section = document.getElementById("generator");
+      if (!section || section.dataset.wired) return;
+      section.dataset.wired = "1";
       var loader = document.getElementById("art-loader");
-      if (!loader) return;
+      var fallback = document.getElementById("gen-fallback");
+      var timers = [];
+      var isReady = function () { return !fallback || !fallback.isConnected; };
+
       var hide = function () {
-        if (loader.dataset.done) return;
+        if (!loader || loader.dataset.done) return;
         loader.dataset.done = "1";
         loader.classList.add("fade-out");
-        setTimeout(function () { loader.style.display = "none"; }, 500);
+        timers.push(setTimeout(function () { loader.style.display = "none"; }, 500));
       };
-      window.addEventListener("aag-generator-ready", hide, { once: true });
-      setTimeout(hide, 3000);
-    })();
+      var onReady = function () { hide(); };
+      window.addEventListener("aag-generator-ready", onReady);
+      if (isReady()) hide();
+      // Hard stop, so the overlay can never stay up.
+      timers.push(setTimeout(hide, 3000));
 
-    // If the generator island has not hydrated after 8 s (slow or stalled
-    // script), say so in the placeholder and offer a reload.
-    (function watchFallback() {
-      var ready = false;
-      window.addEventListener("aag-generator-ready", function () { ready = true; }, { once: true });
-      setTimeout(function () {
-        var fb = document.getElementById("gen-fallback");
-        if (ready || !fb) return;
-        var text = fb.querySelector(".gen-fallback-text");
-        var stalled = fb.querySelector(".gen-fallback-stalled");
+      // If the island has not mounted after 8 s (slow or stalled script),
+      // say so in the placeholder and offer a reload.
+      timers.push(setTimeout(function () {
+        if (isReady()) return;
+        var text = fallback.querySelector(".gen-fallback-text");
+        var stalled = fallback.querySelector(".gen-fallback-stalled");
         if (text) text.hidden = true;
         if (stalled) {
           stalled.hidden = false;
           var btn = stalled.querySelector("[data-reload]");
           if (btn) btn.addEventListener("click", function () { location.reload(); });
         }
-      }, 8000);
-    })();
+      }, 8000));
 
-    if (window.__aagIndex) return;
-    window.__aagIndex = true;
+      onLeave(function () {
+        window.removeEventListener("aag-generator-ready", onReady);
+        timers.forEach(clearTimeout);
+      });
+    }
+
+    // Run now for a cold load (the elements are already parsed above), and on
+    // every later visit through the client router.
+    wireGenerator();
 
     function initIndex() {
       // Under reduced-motion, remove the SMIL plotter head entirely so its
@@ -344,15 +369,22 @@ function altBody(name: string, alt: string) {
           };
           worker.postMessage({ ...params, width: size, height: size, patternComplexity: params.patternSize || size, previewMode: true });
         };
+        const workers = [];
         for (let k = 0; k < POOL; k++) {
           let w = null;
           try { w = new Worker("/worker/color-mapper.js"); } catch (err) { w = null; }
-          if (w) pump(w);
+          if (w) { workers.push(w); pump(w); }
         }
+        // Leaving mid-plot: stop the thumbnail workers; a return visit plots
+        // the new page's cards from the start.
+        onLeave(function () { workers.forEach(function (w) { w.terminate(); }); });
       }
     }
 
-    document.addEventListener("astro:page-load", initIndex);
+    document.addEventListener("astro:page-load", function () {
+      wireGenerator();
+      initIndex();
+    });
   })();
 </script>
 

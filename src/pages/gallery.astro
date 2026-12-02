@@ -129,8 +129,17 @@ const studySchema = {
 
 <script is:inline>
   (function () {
+    // The client router runs this inline script once and skips it on later
+    // visits, so the work is done on every astro:page-load against the page on
+    // screen, and thumbnail workers are stopped when the visitor leaves.
     if (window.__aagGalleryStudies) return;
     window.__aagGalleryStudies = true;
+
+    var workers = [];
+    document.addEventListener("astro:before-swap", function () {
+      workers.forEach(function (w) { w.terminate(); });
+      workers = [];
+    });
 
     function initStudies() {
       // Send the recipe to the generator the same way the saved-artwork
@@ -186,7 +195,7 @@ const studySchema = {
       for (var k = 0; k < pool; k++) {
         var w = null;
         try { w = new Worker("/worker/color-mapper.js"); } catch (err) { w = null; }
-        if (w) pump(w);
+        if (w) { workers.push(w); pump(w); }
       }
     }
 
