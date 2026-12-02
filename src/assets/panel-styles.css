@@ -37,13 +37,14 @@
 
 .action-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.75rem;
   width: 100%;
   margin-top: 1rem;
 }
 
 .action-buttons > * {
-  flex: 1;
+  flex: 1 1 9rem;
 }
 
 /* ---- Controls console ----------------------------------------- */
@@ -718,6 +719,48 @@ kbd {
   display: flex;
   gap: 0.75rem;
   margin-top: 0.75rem;
+}
+
+/* Plate / Image only - a small two-way switch, same language as .mode-toggle */
+.export-style {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--control-edge);
+  margin-top: 0.75rem;
+}
+
+.export-style-seg {
+  min-height: 36px;
+  padding: 0.4rem 0.6rem;
+  background: var(--paper);
+  color: var(--ink-2);
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.export-style-seg + .export-style-seg {
+  border-left: 1px solid var(--line-strong);
+}
+
+.export-style-seg:hover:not(.is-active):not(:disabled) {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+
+.export-style-seg.is-active {
+  background: var(--ink);
+  color: var(--table);
+}
+
+.export-style-seg:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .export-note {

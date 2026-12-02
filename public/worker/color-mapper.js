@@ -685,9 +685,13 @@ function drawTraceSegment(buffer, W, H, x0, y0, x1, y1, half, col) {
   }
 }
 
-// Render the full trace into a transparent RGBA buffer.
+// Render the full trace into a transparent RGBA buffer. With opts.geometry set,
+// also return every drawn segment (pixel coordinates) and its color, so the PDF
+// export can draw the same line as vector paths.
 function renderTrace(buffer, W, H, opts) {
   const { curveType, seed, gradientMap, traceStroke, traceDensity } = opts;
+  const segments = opts.geometry ? [] : null;
+  const colors = opts.geometry ? [] : null;
   buffer.fill(0); // transparent background
   const G = snapTraceGrid(curveType, traceDensity && traceDensity > 0 ? traceDensity : 32);
   const seq = buildTraceSequence(curveType, G, seed || 1);
@@ -715,9 +719,16 @@ function renderTrace(buffer, W, H, opts) {
         pad + a[0] * spanX, pad + a[1] * spanY,
         pad + b[0] * spanX, pad + b[1] * spanY,
         half, col);
+      if (segments) {
+        segments.push(pad + a[0] * spanX, pad + a[1] * spanY, pad + b[0] * spanX, pad + b[1] * spanY);
+        colors.push(Math.round(col[0]), Math.round(col[1]), Math.round(col[2]));
+      }
     }
     if ((i & 2047) === 0) self.postMessage({ progress: Math.round((i / M) * 90) });
   }
+  return segments
+    ? { width: W, height: H, lineWidth: half * 2, segments: new Float64Array(segments), colors: new Uint8Array(colors) }
+    : null;
 }
 
 // ─── State ───
@@ -764,7 +775,8 @@ self.onmessage = function (e) {
       // Trace (line) mode
       renderMode = 'fill',
       traceStroke = 1,
-      traceDensity = 0
+      traceDensity = 0,
+      traceGeometry = false
     } = e.data;
 
     const outputWidth = exactOutputSize || width;
@@ -800,8 +812,8 @@ self.onmessage = function (e) {
 
     // ─── Trace (line) mode: stroke the curve and return; bypass the fill engine ───
     if (renderMode === 'trace') {
-      renderTrace(buffer, outputWidth, outputHeight, {
-        curveType, seed, gradientMap, traceStroke, traceDensity
+      const geometry = renderTrace(buffer, outputWidth, outputHeight, {
+        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: traceGeometry
       });
       self.postMessage({ progress: 100 });
       const traceMeta = {
@@ -809,11 +821,11 @@ self.onmessage = function (e) {
         patternComplexity, transparent: true, dpi
       };
       try {
-        self.postMessage({ buffer, metadata: traceMeta }, [buffer.buffer]);
+        self.postMessage({ buffer, metadata: traceMeta, geometry }, [buffer.buffer]);
       } catch (err) {
         const copy = new Uint8ClampedArray(buffer.length);
         copy.set(buffer);
-        self.postMessage({ buffer: copy.buffer, metadata: traceMeta }, [copy.buffer]);
+        self.postMessage({ buffer: copy.buffer, metadata: traceMeta, geometry }, [copy.buffer]);
       }
       return;
     }
