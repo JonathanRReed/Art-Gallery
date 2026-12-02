@@ -178,7 +178,34 @@ function altBody(name: string, alt: string) {
     </div>
 
     <div class="generator-container">
-      <GenerationPage client:only="react" />
+      <GenerationPage client:only="react">
+        {/* Shown until the island hydrates. Same shell classes as the real
+            generator, sized to it, so nothing jumps when it arrives. */}
+        <div slot="fallback" class="main-container gen-fallback" id="gen-fallback">
+          <div class="controls-wrapper">
+            <div class="panel-container gen-fallback-panel" aria-hidden="true"></div>
+          </div>
+          <div class="preview-wrapper">
+            <div class="preview-container">
+              <div class="preview-canvas-frame">
+                <div class="preview-plate crop">
+                  <span class="crop-tr"></span><span class="crop-bl"></span>
+                  <div class="preview-canvas-viewport gen-fallback-plate" role="status">
+                    <p class="gen-fallback-text mono">
+                      Setting up the plotter<span class="gen-fallback-cursor">_</span>
+                    </p>
+                    <div class="gen-fallback-stalled" hidden>
+                      <p>The generator has not loaded. The connection may have stalled.</p>
+                      <button type="button" class="btn-accent" data-reload>Reload</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="gen-fallback-rest" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+      </GenerationPage>
     </div>
   </section>
 </BaseLayout>
@@ -200,6 +227,25 @@ function altBody(name: string, alt: string) {
       };
       window.addEventListener("aag-generator-ready", hide, { once: true });
       setTimeout(hide, 3000);
+    })();
+
+    // If the generator island has not hydrated after 8 s (slow or stalled
+    // script), say so in the placeholder and offer a reload.
+    (function watchFallback() {
+      var ready = false;
+      window.addEventListener("aag-generator-ready", function () { ready = true; }, { once: true });
+      setTimeout(function () {
+        var fb = document.getElementById("gen-fallback");
+        if (ready || !fb) return;
+        var text = fb.querySelector(".gen-fallback-text");
+        var stalled = fb.querySelector(".gen-fallback-stalled");
+        if (text) text.hidden = true;
+        if (stalled) {
+          stalled.hidden = false;
+          var btn = stalled.querySelector("[data-reload]");
+          if (btn) btn.addEventListener("click", function () { location.reload(); });
+        }
+      }, 8000);
     })();
 
     if (window.__aagIndex) return;
@@ -675,6 +721,63 @@ function altBody(name: string, alt: string) {
     width: 100%;
   }
 
+  /* ---- Placeholder until the generator island hydrates ---- */
+  .gen-fallback-panel {
+    min-height: 1322px;
+  }
+
+  .gen-fallback-plate {
+    aspect-ratio: 1 / 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    padding: 1.5rem;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  .gen-fallback-text {
+    margin: 0;
+    font-size: 0.74rem;
+    color: var(--ink-2);
+  }
+
+  .gen-fallback-cursor {
+    color: var(--accent);
+    animation: blink 1s step-end infinite;
+  }
+
+  .gen-fallback-stalled p {
+    margin: 0 0 1rem;
+    max-width: 30ch;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    line-height: 1.6;
+    color: var(--ink);
+  }
+
+  .gen-fallback-stalled[hidden],
+  .gen-fallback-text[hidden] {
+    display: none;
+  }
+
+  /* export block + action row + note, which sit under the plate */
+  .gen-fallback-rest {
+    min-height: 365px;
+  }
+
+  @media (max-width: 480px) {
+    .gen-fallback-panel {
+      min-height: 1314px;
+    }
+    .gen-fallback-rest {
+      min-height: 450px;
+    }
+  }
+
   .art-loader {
     position: fixed;
     inset: 0;
@@ -758,7 +861,8 @@ function altBody(name: string, alt: string) {
       animation: none;
       stroke-dashoffset: 0;
     }
-    .loader-cursor {
+    .loader-cursor,
+    .gen-fallback-cursor {
       animation: none;
     }
     .plotter-head {
