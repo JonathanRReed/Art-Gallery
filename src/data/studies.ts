@@ -42,15 +42,12 @@ export type StudyParams = {
 
 export type Study = {
   id: string;
-  /** Unique title for the piece. */
   name: string;
-  /** Which render mode made it. */
   mode: "Trace" | "Field";
   /** Short mono caption on the home cards. */
   sub: string;
   /** One to two sentences: what it looks like and how it is made. */
   blurb: string;
-  /** Accessible description of the rendered image. */
   alt: string;
   /** The exact settings, as shown on the page. */
   recipe: { label: string; value: string }[];

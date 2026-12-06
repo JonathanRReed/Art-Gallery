@@ -56,7 +56,6 @@ function drawDownsampledThumbnail(ctx, imageData, srcW, srcH, dstW, dstH) {
     const offsetY = (dstH - thumbH) / 2;
     ctx.drawImage(tmpCanvas, offsetX, offsetY, thumbW, thumbH);
   } catch {
-    // Fallback to placeholder on any error
     drawPlaceholder(ctx, dstW, dstH, srcW, srcH);
   }
 }
@@ -224,7 +223,6 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
         </div>
       </div>
 
-      {/* Metadata bar */}
       <div className="preview-meta-bar">
         {metaLabel && (
           <span className="preview-meta-dimensions">{metaLabel}</span>

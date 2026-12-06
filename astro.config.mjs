@@ -11,7 +11,6 @@ export default defineConfig({
   trailingSlash: 'always',
   integrations: [react(), tailwind()],
   
-  // Optimization settings
   output: 'static',
   build: {
     // Reduce chunk size
@@ -20,14 +19,13 @@ export default defineConfig({
   
   vite: {
     plugins: [
-      // GZIP compression
       viteCompression({
         algorithm: 'gzip',
         ext: '.gz',
         threshold: 0, // Compress all files regardless of size
         disable: false,
-        verbose: true, // Log compression results
-        deleteOriginFile: false, // Keep original files
+        verbose: true,
+        deleteOriginFile: false,
       }),
       // Brotli compression (more efficient than gzip)
       viteCompression({
@@ -39,7 +37,6 @@ export default defineConfig({
       }),
     ],
     build: {
-      // Improved JS bundling
       minify: 'terser',
       cssMinify: true,
       terserOptions: {
@@ -55,7 +52,7 @@ export default defineConfig({
           safari10: true, // Safe mangling for Safari
         },
         format: {
-          comments: false, // Remove all comments
+          comments: false,
           preserve_annotations: false,
         },
       },
@@ -70,11 +67,8 @@ export default defineConfig({
         },
       },
     },
-    // Optimize assets
     assetsInclude: ['**/*.png', '**/*.jpg', '**/*.svg', '**/*.webp', '**/*.avif'],
-    // Add compression for development server
     server: {
-      // Enable compression for development server
       fs: {
         strict: false,
       },
@@ -83,12 +77,9 @@ export default defineConfig({
         overlay: false,
       },
     },
-    // Optimize code splitting
     optimizeDeps: {
-      // Force inclusion in the optimized bundle
       include: ['react', 'react-dom'],
     },
-    // Add CSS optimization for tailwind
     css: {
       postcss: {
         plugins: [

@@ -30,8 +30,6 @@ const C = {
 const MONO = '"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace';
 const DISPLAY = 'Fraunces, "Hoefler Text", Georgia, serif';
 
-// ── Artwork ─────────────────────────────────────────────────────
-
 /** Scale an n×n RGBA buffer by an integer factor, nearest neighbour. */
 export function upscaleNearest(src, n, factor) {
   if (factor === 1) return new Uint8ClampedArray(src);
@@ -212,8 +210,6 @@ export function figCaption(recipe, art) {
   return `${recipe.previewSize} px plot, each pixel drawn ${factor} px square`;
 }
 
-// ── Canvas (PNG) ────────────────────────────────────────────────
-
 /** Load the faces the plate uses before drawing; falls back quietly after 4 s. */
 export async function loadPlateFonts() {
   if (typeof document === 'undefined' || !document.fonts?.load) return;
@@ -315,7 +311,6 @@ export async function platePNG(art, recipe, title) {
   for (const [x, y, w, h] of cropMarks(L.frame)) ctx.fillRect(x, y, w, h);
 
   ctx.textBaseline = 'alphabetic';
-  // FIG.01 caption, as under the hero plot
   ctx.font = `500 ${T.fig}px ${MONO}`;
   ctx.fillStyle = C.accentStrong;
   drawTracked(ctx, 'FIG.01', MARGIN, L.captionY, 7);
@@ -324,18 +319,15 @@ export async function platePNG(art, recipe, title) {
   ctx.fillStyle = C.ink2;
   drawTracked(ctx, figCaption(recipe, art).toUpperCase(), MARGIN + figW + 56, L.captionY, 4);
 
-  // Title
   ctx.font = `480 ${T.title}px ${DISPLAY}`;
   ctx.fillStyle = C.ink;
   ctx.fillText(title, MARGIN - 6, L.titleY);
 
-  // Colophon on the bottom margin
   ctx.font = `400 ${T.colophon}px ${MONO}`;
   ctx.fillStyle = C.ink3;
   drawTracked(ctx, COLOPHON, MARGIN, COLOPHON_Y, 2);
   drawTracked(ctx, COLOPHON_NOTE.toUpperCase(), PLATE_W - MARGIN, COLOPHON_Y, 5, 'right');
 
-  // Title block
   ctx.strokeStyle = C.rule;
   ctx.lineWidth = 3;
   for (const cell of L.cells) ctx.strokeRect(cell.x, cell.y, cell.w, cell.h);
@@ -361,8 +353,6 @@ export async function platePNG(art, recipe, title) {
     releaseCanvas(canvas);
   }
 }
-
-// ── PDF ─────────────────────────────────────────────────────────
 
 const PT_PER_PX = 612 / PLATE_W; // plate width = 8.5 in
 

@@ -296,10 +296,8 @@ export default function ControlsPanel({
 
   return (
     <div className="panel-container">
-      {/* Render mode - the primary creative choice, up top */}
       <ModeToggle value={renderMode} onChange={setRenderMode} loading={loading} />
 
-      {/* Top actions bar */}
       <div className="control-actions-bar">
         <button
           ref={settingsButtonRef}
@@ -322,7 +320,6 @@ export default function ControlsPanel({
         </button>
       </div>
 
-      {/* Seed & Quick Actions */}
       <CollapsibleSection title="Seed & Quick Actions" defaultOpen={true}>
         <div className="seed-control-row">
           <div className="seed-input-wrap">
@@ -576,7 +573,6 @@ export default function ControlsPanel({
       </CollapsibleSection>
       )}
 
-      {/* Advanced */}
       <CollapsibleSection title="Advanced" defaultOpen={false}>
         {!isTrace && (
         <div className="control-row">
