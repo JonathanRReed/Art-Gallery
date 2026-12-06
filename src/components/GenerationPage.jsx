@@ -56,7 +56,6 @@ function plateTitle(recipe) {
   return study ? study.name : recipeTitle(recipe);
 }
 
-// Debug helper to check for circular references or other JSON issues
 function checkSerializable(obj, name = 'object') {
   try {
     const serialized = JSON.stringify(obj);
@@ -73,7 +72,6 @@ function checkSerializable(obj, name = 'object') {
 
 function saveToGallery({ imageDataUrl, params }) {
   try {
-    // Validate objects before stringifying
     if (typeof params !== 'object') {
       console.error('Invalid params object for gallery save');
       return;
@@ -82,7 +80,6 @@ function saveToGallery({ imageDataUrl, params }) {
     const gallery = JSON.parse(localStorage.getItem('gallery') || '[]');
     const itemToSave = { imageDataUrl, params, savedAt: Date.now() };
 
-    // Validate JSON serialization
     if (!checkSerializable(itemToSave, 'gallery item')) {
       return;
     }
@@ -174,7 +171,6 @@ export default function GenerationPage() {
     return r;
   }
 
-  // Load saved settings on mount
   useEffect(() => {
     try {
       const settings = JSON.parse(localStorage.getItem('savedSettings') || '[]');
@@ -282,9 +278,7 @@ export default function GenerationPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingPreset]);
 
-  // Add event listeners for settings buttons
   useEffect(() => {
-    // Handle toggle settings panel
     const handleToggleSettingsPanel = (e) => {
       if (e.detail && e.detail.position) {
         setSettingsButtonPosition(e.detail.position);
@@ -362,7 +356,6 @@ export default function GenerationPage() {
     };
 
     try {
-      // Validate JSON serialization
       if (!checkSerializable(newSettings, 'settings object')) {
         updateFeedback('error', 'Unable to save this configuration right now.');
         return;
@@ -390,7 +383,6 @@ export default function GenerationPage() {
     try {
       const updatedSettings = savedSettings.filter(setting => setting.id !== id);
 
-      // Validate JSON serialization
       if (!checkSerializable(updatedSettings, 'updated settings')) {
         console.error('Cannot serialize updated settings');
         return;
@@ -494,7 +486,6 @@ export default function GenerationPage() {
         const toPixels = (buf) => (buf instanceof ArrayBuffer ? new Uint8ClampedArray(buf) : buf);
         const metadata = data.metadata || { width: message.width, height: message.height };
 
-        // Live frames while the piece grows
         if (data.preview && data.buffer) {
           setImageData(toPixels(data.buffer));
           setImageMeta(metadata);
@@ -514,7 +505,6 @@ export default function GenerationPage() {
           return;
         }
 
-        // The finished plot: the recipe's own pixels, kept for exports and the gallery.
         piece = { recipe: job, buffer: pixels, width: metadata.width || message.width };
         setPlotted(piece);
         if (job.renderMode === 'trace') {
@@ -766,7 +756,6 @@ export default function GenerationPage() {
         </div>
       </div>
 
-      {/* Settings panel dropdown - positioned fixed to the viewport */}
       {showSettingsPanel && (
         <div
           className="settings-panel"
@@ -834,7 +823,6 @@ export default function GenerationPage() {
         </div>
       )}
 
-      {/* Save Settings Dialog */}
       {showSaveDialog && (
         <div className="dialog-overlay">
           <div className="dialog-container">

@@ -253,7 +253,6 @@ export function recipeFromQuery(search) {
   }
 }
 
-// ── Describing a recipe (plate caption) ─────────────────────────
 const labelOf = (list, v) => list.find((o) => o.value === v)?.label ?? String(v);
 
 /** Integer factor and final pixel size of a color-field export. */

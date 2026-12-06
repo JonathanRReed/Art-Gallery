@@ -1,7 +1,6 @@
 import React from 'react';
 import { fieldExportScale } from '../lib/recipe.js';
 
-// What the download will actually contain, in plain words.
 function sizeNote(plotted) {
   const r = plotted.recipe;
   if (r.renderMode === 'trace') return '4096 × 4096 px, re-plotted from the recipe. The PDF line is vector.';

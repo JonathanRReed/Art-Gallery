@@ -136,7 +136,6 @@ export default function GalleryPage() {
   const modalRef = useRef(null);
   const modalImageRef = useRef(null);
 
-  // Load gallery from localStorage
   useEffect(() => {
     try {
       const stored = JSON.parse(localStorage.getItem('gallery') || '[]');
@@ -147,7 +146,6 @@ export default function GalleryPage() {
     }
   }, []);
 
-  // Persist gallery changes
   useEffect(() => {
     if (gallery.length === 0 && !localStorage.getItem('gallery')) return;
     try {
@@ -157,7 +155,6 @@ export default function GalleryPage() {
     }
   }, [gallery]);
 
-  // Filter and sort
   const filteredGallery = useMemo(() => {
     let items = gallery;
 
@@ -198,7 +195,6 @@ export default function GalleryPage() {
     return sorted;
   }, [gallery, sortKey, searchQuery]);
 
-  // Modal keyboard navigation & focus trap
   useEffect(() => {
     if (viewIndex === null) return;
 
@@ -225,7 +221,6 @@ export default function GalleryPage() {
     document.addEventListener('keydown', handleKeyDown);
     document.body.style.overflow = 'hidden';
 
-    // Focus trap
     setTimeout(() => {
       if (modalRef.current) {
         modalRef.current.focus();
@@ -238,7 +233,6 @@ export default function GalleryPage() {
     };
   }, [viewIndex, filteredGallery.length]);
 
-  // Measure image dimensions when modal changes
   useEffect(() => {
     if (viewIndex === null || !modalImageRef.current) {
       setImageDimensions({ width: 0, height: 0 });
@@ -397,7 +391,6 @@ export default function GalleryPage() {
         </p>
       </div>
 
-      {/* Toolbar */}
       <div className="gallery-toolbar">
         <div className="gallery-search">
           <input
@@ -435,7 +428,6 @@ export default function GalleryPage() {
         </button>
       </div>
 
-      {/* Batch bar */}
       {batchMode && (
         <div className="gallery-batch-bar">
           <span className="gallery-batch-count">
@@ -472,7 +464,6 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {/* Results count */}
       {gallery.length > 0 && (
         <div className="gallery-results-count">
           Showing <span>{filteredGallery.length}</span> of{' '}
@@ -480,7 +471,6 @@ export default function GalleryPage() {
         </div>
       )}
 
-      {/* Masonry Grid */}
       <div
         className="gallery-masonry"
         role={filteredGallery.length > 0 ? 'list' : undefined}
@@ -536,7 +526,6 @@ export default function GalleryPage() {
               }
             }}
           >
-            {/* Batch checkbox */}
             {batchMode && (
               <label className="gallery-card-checkbox">
                 <input
@@ -548,7 +537,6 @@ export default function GalleryPage() {
               </label>
             )}
 
-            {/* Delete confirmation overlay */}
             {deleteConfirmId === item.savedAt && (
               <div className="gallery-delete-confirm">
                 <p>Delete this study?</p>
@@ -646,7 +634,6 @@ export default function GalleryPage() {
         ))}
       </div>
 
-      {/* Lightbox Modal */}
       {viewingItem && (
         <div
           className="gallery-modal"
