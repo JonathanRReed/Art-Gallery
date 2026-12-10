@@ -16,7 +16,7 @@ Each export comes as a **plate** (the art on a paper sheet with its full recipe 
 
 ## Run locally
 
-Requires Node.js 24 (see `.node-version`) and Bun 1.4.4.
+Requires Node.js 24 (see `.node-version`) and Bun 1.4.5.
 
 ```sh
 bun install
