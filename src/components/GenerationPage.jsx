@@ -1,9 +1,39 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import ControlsPanel from './ControlsPanel.jsx';
 import PreviewCanvas from './PreviewCanvas.jsx';
 import ExportPanel from './ExportPanel.jsx';
-import { DEFAULT_RECIPE, normalizeRecipe, restoreRecipe, unlinkableFields, recipeFromQuery, recipeLink, recipeTitle, sameRecipe } from '../lib/recipe.js';
+import { normalizeRecipe, restoreRecipe, unlinkableFields, recipeFromQuery, recipeLink, recipeTitle, sameRecipe } from '../lib/recipe.js';
 import { studies } from '../data/studies';
+
+const NORMALIZED_STUDIES = studies.map((s) => ({
+  name: s.name,
+  recipe: normalizeRecipe(s.params),
+}));
+
+function studyCacheKey(params, size) {
+  return JSON.stringify([
+    params.renderMode || 'fill',
+    params.curveType,
+    params.seed,
+    params.growthMode,
+    params.seedShape,
+    params.symmetryMode,
+    params.colorProgression,
+    params.gradientMap,
+    params.branchingFactor,
+    params.growthRate,
+    params.randomness,
+    params.distanceRandomness,
+    params.colorSampleSize,
+    Boolean(params.dithering),
+    Boolean(params.antiAliasing),
+    Boolean(params.allRGBMode),
+    params.traceStroke,
+    params.traceDensity,
+    size,
+    params.patternSize,
+  ]);
+}
 
 // The message the worker needs to plot a recipe on screen.
 function workerMessage(recipe) {
@@ -52,22 +82,8 @@ function traceDisplaySize(canvas, plotSize) {
 
 // A reference study keeps its name on the plate; anything else is named by its method.
 function plateTitle(recipe) {
-  const study = studies.find((s) => sameRecipe(normalizeRecipe(s.params), recipe));
+  const study = NORMALIZED_STUDIES.find((s) => sameRecipe(s.recipe, recipe));
   return study ? study.name : recipeTitle(recipe);
-}
-
-function checkSerializable(obj, name = 'object') {
-  try {
-    const serialized = JSON.stringify(obj);
-    if (serialized === undefined) {
-      console.warn(`${name} serializes to undefined`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.error(`${name} is not serializable:`, err.message);
-    return false;
-  }
 }
 
 function saveToGallery({ imageDataUrl, params }) {
@@ -79,20 +95,24 @@ function saveToGallery({ imageDataUrl, params }) {
 
     const gallery = JSON.parse(localStorage.getItem('gallery') || '[]');
     const itemToSave = { imageDataUrl, params, savedAt: Date.now() };
+    gallery.unshift(itemToSave);
 
-    if (!checkSerializable(itemToSave, 'gallery item')) {
+    const serialized = JSON.stringify(gallery);
+    if (serialized === undefined) {
+      console.warn('gallery item serializes to undefined');
       return;
     }
 
-    gallery.unshift(itemToSave);
-    localStorage.setItem('gallery', JSON.stringify(gallery));
+    localStorage.setItem('gallery', serialized);
+    return true;
   } catch (error) {
     console.error('Error saving to gallery:', error);
   }
 }
 
 export default function GenerationPage() {
-  const D = DEFAULT_RECIPE;
+  // Only a fresh visit starts with a study. Link defaults stay unchanged.
+  const D = studies.find((study) => study.id === 'hilbert-bloom').params;
   const [curveType, setCurveType] = useState(D.curveType);
   const [seed, setSeed] = useState(D.seed);
   const [loading, setLoading] = useState(false);
@@ -126,14 +146,22 @@ export default function GenerationPage() {
   const [exporting, setExporting] = useState(false);
   const [exportStyle, setExportStyle] = useState('plate'); // 'plate' | 'image'
   const [pendingPreset, setPendingPreset] = useState(null); // set when a home preset asks to load+generate
-  const [renderKey, setRenderKey] = useState(0); // Force re-render key
+  const [plotSeq, setPlotSeq] = useState(0); // Incremented only on a new plot to reset zoom/pan without remounting canvas
   const [savedSettings, setSavedSettings] = useState([]);
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [settingsName, setSettingsName] = useState('');
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
   const [feedback, setFeedback] = useState(null);
-  const [settingsButtonPosition, setSettingsButtonPosition] = useState({ top: 0, left: 0 });
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [showSaveDialog, showSettingsPanel]);
   const workerRef = useRef(null);
+  const workerBusyRef = useRef(false);
+  const jobIdRef = useRef(0);
   const canvasRef = useRef(null);
   const isMountedRef = useRef(true);
   // The recipe from the link this page was opened with. The address bar keeps
@@ -192,7 +220,7 @@ export default function GenerationPage() {
         if (loaded.allRGBMode && loaded.renderMode !== 'trace') {
           // AllRGB plots all 16.7 million colors and needs a few hundred MB.
           // A link must not start that on its own; the visitor chooses to.
-          updateFeedback('info', 'Recipe loaded. AllRGB is a heavy plot, so it waits for you: press Generate to plot this piece.');
+          updateFeedback('info', 'AllRGB plots 16.7 million colors. Press Generate when ready.');
         } else {
           setPendingPreset({});
         }
@@ -203,7 +231,10 @@ export default function GenerationPage() {
     }
     try {
       const raw = sessionStorage.getItem('regenerateParams');
-      if (!raw) return;
+      if (!raw) {
+        setPendingPreset({});
+        return;
+      }
       sessionStorage.removeItem('regenerateParams');
       const p = JSON.parse(raw);
       if (p && typeof p === 'object') {
@@ -212,10 +243,11 @@ export default function GenerationPage() {
       }
     } catch (error) {
       console.error('Error restoring regenerate params:', error);
+      setPendingPreset({});
     }
   }, []);
 
-  // Same-page #links ("Start plotting", "Skip to content") are handled here,
+  // Same-page #links such as "Skip to content" are handled here,
   // natively. The address bar is rewritten with history.replaceState when a
   // linked recipe gives way to a new plot, and Astro's client router does not
   // see that: it would treat "#generator" as another page, swap the document
@@ -266,8 +298,15 @@ export default function GenerationPage() {
     return () => window.removeEventListener('aag-load-preset', onPreset);
   }, []);
 
-  // Tell the page the generator is mounted and usable, so the intro loader can
-  // dismiss the moment we're ready (instead of waiting on a fixed timeout).
+  // Mark the study on the canvas, even while the controls have edits.
+  useEffect(() => {
+    const name = plotted && plateTitle(plotted.recipe);
+    document.querySelectorAll('.preset-card').forEach((card) => {
+      card.disabled = exporting;
+      card.setAttribute('aria-pressed', String(card.dataset.name === name));
+    });
+  }, [plotted, exporting]);
+
   useEffect(() => {
     window.dispatchEvent(new Event('aag-generator-ready'));
   }, []);
@@ -279,10 +318,7 @@ export default function GenerationPage() {
   }, [pendingPreset]);
 
   useEffect(() => {
-    const handleToggleSettingsPanel = (e) => {
-      if (e.detail && e.detail.position) {
-        setSettingsButtonPosition(e.detail.position);
-      }
+    const handleToggleSettingsPanel = () => {
       setShowSettingsPanel((current) => !current);
     };
 
@@ -309,6 +345,7 @@ export default function GenerationPage() {
       if (workerRef.current) {
         workerRef.current.terminate();
         workerRef.current = null;
+        workerBusyRef.current = false;
       }
       // An export still re-plotting or encoding must not finish on another page.
       exportAbortRef.current?.abort();
@@ -356,14 +393,14 @@ export default function GenerationPage() {
     };
 
     try {
-      if (!checkSerializable(newSettings, 'settings object')) {
+      const updatedSettings = [...savedSettings, newSettings];
+      const serialized = JSON.stringify(updatedSettings);
+      if (serialized === undefined) {
         updateFeedback('error', 'Unable to save this configuration right now.');
         return;
       }
-
-      const updatedSettings = [...savedSettings, newSettings];
+      localStorage.setItem('savedSettings', serialized);
       setSavedSettings(updatedSettings);
-      localStorage.setItem('savedSettings', JSON.stringify(updatedSettings));
       setSettingsName('');
       setShowSaveDialog(false);
       updateFeedback('success', 'Configuration saved to this browser.');
@@ -382,14 +419,14 @@ export default function GenerationPage() {
   function handleDeleteSettings(id) {
     try {
       const updatedSettings = savedSettings.filter(setting => setting.id !== id);
-
-      if (!checkSerializable(updatedSettings, 'updated settings')) {
+      const serialized = JSON.stringify(updatedSettings);
+      if (serialized === undefined) {
         console.error('Cannot serialize updated settings');
         return;
       }
 
+      localStorage.setItem('savedSettings', serialized);
       setSavedSettings(updatedSettings);
-      localStorage.setItem('savedSettings', JSON.stringify(updatedSettings));
       updateFeedback('success', 'Saved configuration removed.');
     } catch (error) {
       console.error('Error deleting settings:', error);
@@ -397,9 +434,9 @@ export default function GenerationPage() {
     }
   }
 
-  function handleRandomizeSeed() {
+  const handleRandomizeSeed = useCallback(() => {
     setSeed(Math.floor(Math.random() * 100000));
-  }
+  }, []);
 
   function handlePauseResume() {
     if (!workerRef.current) return;
@@ -427,56 +464,124 @@ export default function GenerationPage() {
     // Freeze the recipe for this job: the finished image is stored with it, so
     // exports and links describe what was drawn even if the controls change.
     const job = getCurrentSettings();
+    const myJobId = ++jobIdRef.current;
     releaseLinkFor(job);
     setLoading(true);
     setImageData(null);
+    setImageMeta(null);
     setDisplaySize(null);
     setPlotted(null);
+    setPlotSeq((s) => s + 1);
     setProgress(0);
     setIsPaused(false);
-    updateFeedback('info', 'Generating a new artwork…');
+    setFeedback(null);
+    const frame = canvasRef.current?.closest('.preview-canvas-frame');
+    if (frame && frame.getBoundingClientRect().top < -40) {
+      frame.scrollIntoView({ block: 'start' });
+    }
 
-    if (workerRef.current) {
+    // If a worker is currently mid-job, terminate it to cancel immediately.
+    // Otherwise reuse the warm idle worker to skip startup/parse overhead.
+    if (workerRef.current && workerBusyRef.current) {
       workerRef.current.terminate();
       workerRef.current = null;
+      workerBusyRef.current = false;
+    }
+
+    const message = workerMessage(job);
+    // Check if an identical reference study was already plotted in this session.
+    const cache = typeof window !== 'undefined' ? window.__aagStudyCache : null;
+    const cachedEntry = cache && !message.allRGBMode
+      ? cache.get(studyCacheKey(job, message.width))
+      : null;
+
+    const finishWith = (pixels, metadata, shownSize) => {
+      setImageData(pixels);
+      setImageMeta(metadata);
+      setDisplaySize(shownSize);
+      setLoading(false);
+      setProgress(100);
+      updateFeedback('plotted', `${plateTitle(job)} plotted.`);
+      workerBusyRef.current = false;
+    };
+
+    if (cachedEntry && cachedEntry.buffer && cachedEntry.width === message.width) {
+      const cachedCopy = new Uint8ClampedArray(cachedEntry.buffer);
+      const cachedMeta = { width: cachedEntry.width, height: cachedEntry.width };
+      const cachedPiece = { recipe: job, buffer: cachedCopy, width: cachedEntry.width };
+      setPlotted(cachedPiece);
+      if (job.renderMode !== 'trace') {
+        finishWith(cachedCopy, cachedMeta, null);
+        return;
+      }
+      const size = traceDisplaySize(canvasRef.current, cachedPiece.width);
+      if (size <= cachedPiece.width) {
+        finishWith(cachedCopy, cachedMeta, null);
+        return;
+      }
+      // Show the cached trace immediately while the sharp screen-size trace plots.
+      setImageData(cachedCopy);
+      setImageMeta(cachedMeta);
+      try {
+        const worker = workerRef.current || new window.Worker('/worker/color-mapper.js');
+        workerRef.current = worker;
+        workerBusyRef.current = true;
+        worker.onerror = (error) => {
+          console.error('Worker error during trace display:', error);
+          if (!isMountedRef.current || jobIdRef.current !== myJobId) return;
+          worker.terminate();
+          workerRef.current = null;
+          workerBusyRef.current = false;
+          finishWith(cachedCopy, cachedMeta, null);
+        };
+        worker.onmessage = (e) => {
+          if (!isMountedRef.current || jobIdRef.current !== myJobId) return;
+          const data = e.data || {};
+          if (data.error) {
+            finishWith(cachedCopy, cachedMeta, null);
+            return;
+          }
+          if (!data.buffer) return;
+          const pixels = data.buffer instanceof ArrayBuffer ? new Uint8ClampedArray(data.buffer) : data.buffer;
+          const metadata = data.metadata || { width: size, height: size };
+          finishWith(pixels, metadata, metadata.width);
+        };
+        worker.postMessage({ ...message, width: size, height: size });
+        return;
+      } catch {
+        finishWith(cachedCopy, cachedMeta, null);
+        return;
+      }
     }
 
     try {
-      const worker = new window.Worker('/worker/color-mapper.js');
+      const worker = workerRef.current || new window.Worker('/worker/color-mapper.js');
       workerRef.current = worker;
-      const message = workerMessage(job);
+      workerBusyRef.current = true;
       // 'plot' is the recipe's own job; 'display' re-draws a trace at screen size.
       let phase = 'plot';
       let piece = null;
 
-      const finish = (pixels, metadata, shownSize) => {
-        setImageData(pixels);
-        setImageMeta(metadata);
-        setDisplaySize(shownSize);
-        setRenderKey((k) => k + 1);
-        setLoading(false);
-        setProgress(100);
-        updateFeedback('success', 'Artwork generated. You can export it or save it to your gallery.');
-        worker.terminate();
-        workerRef.current = null;
-      };
-
       worker.onerror = (error) => {
         console.error('Worker error during generation:', error);
-        if (!isMountedRef.current || workerRef.current !== worker) return;
+        if (!isMountedRef.current || jobIdRef.current !== myJobId) return;
+        worker.terminate();
+        workerRef.current = null;
+        workerBusyRef.current = false;
         // The sharp redraw is a nicety: if it fails, show the plotted trace.
-        if (phase === 'display' && piece) return finish(piece.buffer, { width: piece.width, height: piece.width }, null);
+        if (phase === 'display' && piece) return finishWith(piece.buffer, { width: piece.width, height: piece.width }, null);
         setLoading(false);
         setProgress(0);
         updateFeedback('error', `Generation failed. ${error.message || ''} Try a smaller preview size.`);
       };
 
       worker.onmessage = (e) => {
-        if (!isMountedRef.current || workerRef.current !== worker) return;
+        if (!isMountedRef.current || jobIdRef.current !== myJobId) return;
         const data = e.data || {};
         if (data.error) {
           console.error('Worker reported error:', data.error);
-          if (phase === 'display' && piece) return finish(piece.buffer, { width: piece.width, height: piece.width }, null);
+          workerBusyRef.current = false;
+          if (phase === 'display' && piece) return finishWith(piece.buffer, { width: piece.width, height: piece.width }, null);
           setLoading(false);
           setProgress(0);
           updateFeedback('error', data.error);
@@ -489,7 +594,6 @@ export default function GenerationPage() {
         if (data.preview && data.buffer) {
           setImageData(toPixels(data.buffer));
           setImageMeta(metadata);
-          setRenderKey((k) => k + 1);
           setProgress(data.progress || 0);
           return;
         }
@@ -501,7 +605,7 @@ export default function GenerationPage() {
 
         const pixels = toPixels(data.buffer);
         if (phase === 'display') {
-          finish(pixels, metadata, metadata.width);
+          finishWith(pixels, metadata, metadata.width);
           return;
         }
 
@@ -515,12 +619,13 @@ export default function GenerationPage() {
             return;
           }
         }
-        finish(pixels, metadata, null);
+        finishWith(pixels, metadata, null);
       };
 
       worker.postMessage(message);
     } catch (error) {
       console.error('Error initializing worker:', error);
+      workerBusyRef.current = false;
       setLoading(false);
       setProgress(0);
       updateFeedback('error', `Failed to start the generator: ${error.message}`);
@@ -601,10 +706,15 @@ export default function GenerationPage() {
   function galleryImage() {
     if (plotted.recipe.renderMode === 'trace' && plotted.buffer.length === plotted.width * plotted.width * 4) {
       const c = document.createElement('canvas');
-      c.width = plotted.width;
-      c.height = plotted.width;
-      c.getContext('2d').putImageData(new ImageData(plotted.buffer, plotted.width, plotted.width), 0, 0);
-      return c.toDataURL('image/png');
+      try {
+        c.width = plotted.width;
+        c.height = plotted.width;
+        c.getContext('2d').putImageData(new ImageData(plotted.buffer, plotted.width, plotted.width), 0, 0);
+        return c.toDataURL('image/png');
+      } finally {
+        c.width = 0;
+        c.height = 0;
+      }
     }
     return canvasRef.current.toDataURL('image/png');
   }
@@ -613,14 +723,36 @@ export default function GenerationPage() {
     if (!canvasRef.current || !plotted) return;
     const dataUrl = galleryImage();
     // exportSize is the plot size under the name older saved items use.
-    saveToGallery({
+    const saved = saveToGallery({
       imageDataUrl: dataUrl,
       params: { ...plotted.recipe, exportSize: plotted.recipe.previewSize },
     });
-    updateFeedback('success', 'Saved to your local gallery.');
+    if (saved) updateFeedback('success', 'Saved to your local gallery.');
+    else updateFeedback('error', 'Could not save in this browser. Download a copy to keep it.');
   }
 
+  const handleGenerateRef = useRef(handleGenerate);
+  handleGenerateRef.current = handleGenerate;
+  const stableOnGenerate = useCallback(() => handleGenerateRef.current(), []);
+
+  const plottedRef = useRef(plotted);
+  plottedRef.current = plotted;
+  const stableOnRevert = useCallback(() => {
+    if (!plottedRef.current) return;
+    applyRecipe(plottedRef.current.recipe);
+    setFeedback(null);
+  }, []);
+
+  const handleExportRef = useRef(handleExport);
+  handleExportRef.current = handleExport;
+  const stableDownloadPNG = useCallback(() => handleExportRef.current('png'), []);
+  const stableDownloadPDF = useCallback(() => handleExportRef.current('pdf'), []);
+
   const settingsChanged = Boolean(plotted) && !sameRecipe(plotted.recipe, getCurrentSettings());
+  const previewTitle = useMemo(
+    () => (plotted ? plateTitle(plotted.recipe) : loading ? 'Plotting…' : 'Preview'),
+    [plotted, loading]
+  );
 
   return (
     <div className="main-container">
@@ -637,8 +769,12 @@ export default function GenerationPage() {
           colorSampleSize={colorSampleSize}
           setColorSampleSize={setColorSampleSize}
           onRandomizeSeed={handleRandomizeSeed}
-          onGenerate={handleGenerate}
+          onGenerate={stableOnGenerate}
           loading={loading}
+          exporting={exporting}
+          hasPlot={Boolean(plotted)}
+          settingsChanged={settingsChanged}
+          onRevert={stableOnRevert}
           growthMode={growthMode}
           setGrowthMode={setGrowthMode}
           seedShape={seedShape}
@@ -674,24 +810,17 @@ export default function GenerationPage() {
 
       <div className="preview-wrapper">
         <div className="preview-container">
-          {feedback && (
-            <div
-              className={`gen-feedback${feedback.type === 'error' ? ' is-error' : feedback.type === 'success' ? ' is-success' : ''}`}
-              role="status"
-            >
-              {feedback.message}
-            </div>
-          )}
-
           <PreviewCanvas
-            key={renderKey}
             imageData={imageData}
             loading={loading}
-            width={displaySize || previewSize}
-            height={displaySize || previewSize}
+            pixelated={plotted?.recipe.renderMode === 'fill'}
+            title={previewTitle}
+            width={displaySize || plotted?.recipe.previewSize || previewSize}
+            height={displaySize || plotted?.recipe.previewSize || previewSize}
             canvasRef={canvasRef}
             metadata={imageMeta}
             metaLabel={displaySize && plotted ? `${plotted.width} × ${plotted.width} plot, traced at ${displaySize} px` : null}
+            resetSignal={plotSeq}
           />
 
           {loading && (
@@ -710,17 +839,14 @@ export default function GenerationPage() {
             </div>
           )}
 
-          <ExportPanel
-            onDownloadPNG={() => handleExport('png')}
-            onDownloadPDF={() => handleExport('pdf')}
-            onGenerate={handleGenerate}
-            loading={loading}
-            exporting={exporting}
-            plotted={plotted}
-            settingsChanged={settingsChanged}
-            exportStyle={exportStyle}
-            onExportStyle={setExportStyle}
-          />
+          {feedback && (
+            <div
+              className={feedback.type === 'plotted' ? 'sr-only' : `gen-feedback is-${feedback.type}`}
+              role="status"
+            >
+              {feedback.message}
+            </div>
+          )}
 
           <div className="action-buttons">
             <button
@@ -729,6 +855,7 @@ export default function GenerationPage() {
               disabled={!plotted || loading}
               onClick={handleSaveToGallery}
             >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M5 3h14v18l-7-5-7 5z"/></svg>
               Save to Gallery
             </button>
 
@@ -739,6 +866,7 @@ export default function GenerationPage() {
               onClick={handleCopyRecipeLink}
               title="A link that plots this exact piece"
             >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M9 15l6-6m-4-2 3-3a4.3 4.3 0 0 1 6 6l-3 3m-4 4-3 3a4.3 4.3 0 0 1-6-6l3-3"/></svg>
               Copy recipe link
             </button>
 
@@ -750,22 +878,23 @@ export default function GenerationPage() {
             </a>
           </div>
 
-          <div className="footer-note">
-            Your gallery and saved configurations stay in this browser.
-          </div>
+          <ExportPanel
+            onDownloadPNG={stableDownloadPNG}
+            onDownloadPDF={stableDownloadPDF}
+            loading={loading}
+            exporting={exporting}
+            plotted={plotted}
+            settingsChanged={settingsChanged}
+            exportStyle={exportStyle}
+            onExportStyle={setExportStyle}
+          />
+
         </div>
       </div>
 
       {showSettingsPanel && (
-        <div
-          className="settings-panel"
-          style={{
-            top: `${settingsButtonPosition.top}px`,
-            left: `${settingsButtonPosition.left}px`
-          }}
-        >
-          {/* Dropdown triangle pointer removed for flat aesthetic */}
-
+        <dialog ref={dialogRef} className="settings-panel" aria-label="Saved configurations"
+          onCancel={() => setShowSettingsPanel(false)}>
           <div className="settings-panel-header">
             <h3 className="settings-panel-heading">Saved Configurations</h3>
             <button
@@ -820,12 +949,13 @@ export default function GenerationPage() {
               ))}
             </div>
           )}
-        </div>
+        </dialog>
       )}
 
       {showSaveDialog && (
-        <div className="dialog-overlay">
-          <div className="dialog-container">
+        <dialog ref={dialogRef} className="dialog-container" aria-label="Save configuration"
+          onCancel={() => setShowSaveDialog(false)}>
+          <form onSubmit={(event) => { event.preventDefault(); handleSaveSettings(); }}>
             <h2 className="dialog-heading">Save configuration</h2>
 
             <label className="dialog-label" htmlFor="config-name-input">
@@ -840,14 +970,16 @@ export default function GenerationPage() {
               className="dialog-input"
             />
 
+            {feedback?.type === 'error' && <p role="alert">{feedback.message}</p>}
             <div className="dialog-note">
               <p>
-                Saved to this browser's local storage. Configurations don't sync across devices.
+                Configurations stay in this browser.
               </p>
             </div>
 
             <div className="dialog-actions">
               <button
+                type="button"
                 onClick={() => setShowSaveDialog(false)}
                 className="dialog-button"
               >
@@ -855,15 +987,15 @@ export default function GenerationPage() {
               </button>
 
               <button
-                onClick={handleSaveSettings}
+                type="submit"
                 className="dialog-button-primary"
                 disabled={!settingsName.trim()}
               >
                 Save
               </button>
             </div>
-          </div>
-        </div>
+          </form>
+        </dialog>
       )}
     </div>
   );

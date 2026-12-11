@@ -31,7 +31,6 @@ const renderModeSegments = [
   {
     value: 'fill',
     label: 'Color field',
-    sub: 'Dense pixel fill',
     icon: (
       <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
         <rect x="2" y="2" width="4" height="4" />
@@ -49,7 +48,6 @@ const renderModeSegments = [
   {
     value: 'trace',
     label: 'Line trace',
-    sub: 'Plotted curve',
     icon: (
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true">
         <path d="M3 5h4V9H3v6h4v-4h6v4h4V9h-4V5h4" />
@@ -58,7 +56,7 @@ const renderModeSegments = [
   },
 ];
 const tooltips = {
-  seed: "A numerical value that determines the starting point for the generation. The same seed will always produce the same result.",
+  seed: "The seed controls randomness in color fields and random walks. Other line traces use the curve, detail, weight and color.",
   patternSize: "Controls the complexity and detail level of the generated pattern. Larger values create more intricate patterns but take longer to generate. The 'Extreme' option may cause slow performance on some devices.",
   growthMode: {
     crystal: "Grows outward from the center by distance, forming crystalline, radial structures.",
@@ -119,10 +117,10 @@ const tooltips = {
   traceColorMap: "Colors the line as it advances along the curve. 'Spectrum' sweeps the full hue wheel; the others ride a themed gradient.",
 };
 
-function LabelWithTooltip({ children, tooltip, position = "top" }) {
+function LabelWithTooltip({ children, tooltip }) {
   const tipId = useId();
   return (
-    <span className={`tooltip-wrapper${position !== "top" ? ` tooltip-${position}` : ""}`}>
+    <span className="tooltip-wrapper">
       <span>{children}</span>
       <span
         className="info-icon"
@@ -156,6 +154,17 @@ function CollapsibleSection({ title, children, defaultOpen = true }) {
   );
 }
 
+// A quick visual choice alongside the native palette menu.
+const swatches = {
+  none: '#f52c2c, #f5f52c, #2cf52c, #2cf5f5, #2c2cf5, #f52cf5, #f52cb2',
+  sunset: '#ff0055, #f30, #f60, #f90, #fc3, #ff6, #c69, #639',
+  ocean: '#001f3f, #004d7a, #007acc, #39f, #66b2ff, #9cf, #cce5ff, #e6f7ff',
+  monochrome: '#000, #333, #666, #999, #ccc, #e6e6e6, #f5f5f5, #fff',
+  neon: '#f0f, #0ff, #0f0, #ff0, #ff0055, #a0f, #05f, #f50',
+  forest: '#0b1d0b, #1c4a1c, #2e7d32, #4caf50, #81c784, #c8e6c9',
+  magma: '#000004, #3b0f70, #8c298b, #de4966, #f97743, #fccb4a',
+};
+
 function SelectControl({ id, label, value, onChange, options, tooltipMap, loading, getLabel }) {
   const tooltip = tooltipMap?.[value] || tooltipMap;
   return (
@@ -175,6 +184,17 @@ function SelectControl({ id, label, value, onChange, options, tooltipMap, loadin
           <option key={opt.value} value={opt.value}>{opt.label}</option>
         ))}
       </select>
+      {(options === gradientMaps || options === traceColorMaps) && (
+        <div className="palette" role="group" aria-label="Palette">
+          {options.map((option) => (
+            <button key={option.value} type="button"
+              style={{ backgroundImage: `linear-gradient(120deg, ${swatches[option.value]})` }}
+              title={option.label} aria-label={option.label}
+              aria-pressed={value === option.value}
+              disabled={loading} onClick={() => onChange(option.value)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -197,6 +217,7 @@ function RangeControl({ id, label, value, onChange, min, max, step, tooltip, loa
         disabled={loading}
         aria-label={ariaLabel || label}
       />
+      <output htmlFor={id}>{value}</output>
     </div>
   );
 }
@@ -218,7 +239,6 @@ function ModeToggle({ value, onChange, loading }) {
           <span className="mode-seg-icon">{seg.icon}</span>
           <span className="mode-seg-text">
             <span className="mode-seg-label">{seg.label}</span>
-            <span className="mode-seg-sub">{seg.sub}</span>
           </span>
         </button>
       ))}
@@ -226,14 +246,14 @@ function ModeToggle({ value, onChange, loading }) {
   );
 }
 
-export default function ControlsPanel({
+function ControlsPanel({
   curveType, setCurveType,
   seed, setSeed,
   previewSize, setPreviewSize,
   symmetryMode, setSymmetryMode,
   distanceRandomness, setDistanceRandomness,
   colorSampleSize, setColorSampleSize,
-  onRandomizeSeed, onGenerate,
+  onRandomizeSeed, onGenerate, onRevert, settingsChanged, exporting, hasPlot,
   loading,
   growthMode, setGrowthMode,
   seedShape, setSeedShape,
@@ -251,7 +271,6 @@ export default function ControlsPanel({
   traceDensity, setTraceDensity,
 }) {
   const isTrace = renderMode === 'trace';
-  const settingsButtonRef = useRef(null);
   const seedInputRef = useRef(null);
 
   const getSelectedLabel = (options, value) =>
@@ -259,9 +278,9 @@ export default function ControlsPanel({
 
   const handleKeyDown = useCallback((e) => {
     // Leave browser and system shortcuts (Cmd+R, Ctrl+Space…) alone.
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+    if (document.querySelector('dialog[open]') || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
 
-    if (e.code === 'Space' && !loading && !focusIsOnControl(e.target)) {
+    if (e.code === 'Space' && !loading && !exporting && !focusIsOnControl(e.target)) {
       e.preventDefault();
       onGenerate();
     }
@@ -270,24 +289,25 @@ export default function ControlsPanel({
       onRandomizeSeed();
       seedInputRef.current?.focus();
     }
-  }, [loading, onGenerate, onRandomizeSeed]);
+  }, [loading, exporting, onGenerate, onRandomizeSeed]);
 
   useEffect(() => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
+  // Stage a visible variation. Revert keeps the current plot and its recipe.
+  function remix() {
+    const different = (options, current) => {
+      const choices = options.filter((option) => option.value !== current);
+      return choices[Math.floor(Math.random() * choices.length)].value;
+    };
+    setCurveType(different(curveTypes, curveType));
+    setGradientMap(different(gradientMaps, gradientMap));
+  }
+
   const dispatchToggleSettings = () => {
-    const rect = settingsButtonRef.current?.getBoundingClientRect();
-    // .settings-panel is position:fixed, so feed it viewport coordinates
-    // (no scroll offset) and clamp so it can't overflow the right edge.
-    window.dispatchEvent(new CustomEvent('toggle-settings-panel', {
-      detail: {
-        position: rect
-          ? { top: rect.bottom, left: Math.min(rect.left, window.innerWidth - 320 - 8) }
-          : { top: 0, left: 0 }
-      }
-    }));
+    window.dispatchEvent(new CustomEvent('toggle-settings-panel'));
   };
 
   const dispatchShowSaveDialog = () => {
@@ -298,76 +318,39 @@ export default function ControlsPanel({
     <div className="panel-container">
       <ModeToggle value={renderMode} onChange={setRenderMode} loading={loading} />
 
-      <div className="control-actions-bar">
+      <div className="seed-control-row">
+        <div className="seed-input-wrap">
+          <label htmlFor="seed-input" className="control-label">
+            <LabelWithTooltip tooltip={tooltips.seed}>Seed</LabelWithTooltip>
+          </label>
+          <input
+            ref={seedInputRef}
+            id="seed-input"
+            type="number"
+            className="control-input"
+            value={seed}
+            min={RANGES.seed.min}
+            max={RANGES.seed.max}
+            step={RANGES.seed.step}
+            onChange={(e) => setSeed(clampTo('seed', Number(e.target.value), { integer: true }))}
+            disabled={loading}
+            placeholder="Seed"
+          />
+        </div>
         <button
-          ref={settingsButtonRef}
-          onClick={dispatchToggleSettings}
-          className="gallery-action-btn"
+          className="dice-button"
           type="button"
-          title="Saved to browser's local storage"
+          onClick={onRandomizeSeed}
+          title="Randomize Seed (R)"
           disabled={loading}
+          aria-label="Randomize seed"
         >
-          Load Config
-        </button>
-        <button
-          onClick={dispatchShowSaveDialog}
-          className="gallery-action-btn"
-          type="button"
-          title="Save current generation settings for later use"
-          disabled={loading}
-        >
-          Save Config
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c2 0 3-2 4-3m4-6c1-2 2-3 4-3h3m-4-4 4 4-4 4"/>
+          </svg>
+          Randomize
         </button>
       </div>
-
-      <CollapsibleSection title="Seed & Quick Actions" defaultOpen={true}>
-        <div className="seed-control-row">
-          <div className="seed-input-wrap">
-            <label htmlFor="seed-input" className="control-label">
-              <LabelWithTooltip tooltip={tooltips.seed}>Seed</LabelWithTooltip>
-            </label>
-            <input
-              ref={seedInputRef}
-              id="seed-input"
-              type="number"
-              className="control-input"
-              value={seed}
-              min={RANGES.seed.min}
-              max={RANGES.seed.max}
-              step={RANGES.seed.step}
-              onChange={(e) => setSeed(clampTo('seed', Number(e.target.value), { integer: true }))}
-              disabled={loading}
-              placeholder="Seed"
-            />
-          </div>
-          <button
-            className="dice-button"
-            type="button"
-            onClick={onRandomizeSeed}
-            title="Randomize Seed (R)"
-            disabled={loading}
-            aria-label="Randomize seed"
-          >
-            <span aria-hidden="true">&#9858;</span> Randomize
-          </button>
-        </div>
-
-        <SelectControl
-          id="pattern-size-select"
-          label="Pattern Size"
-          value={patternSize}
-          onChange={(v) => setPatternSize(Number(v))}
-          options={patternOptions}
-          tooltipMap={tooltips.patternSize}
-          loading={loading}
-          getLabel={getSelectedLabel}
-        />
-
-        <div className="kbd-hints">
-          <span className="kbd-hint"><kbd>Space</kbd> Generate</span>
-          <span className="kbd-hint"><kbd>R</kbd> Randomize</span>
-        </div>
-      </CollapsibleSection>
 
       {/* Line / Trace - the only relevant knobs when stroking the curve */}
       {isTrace && (
@@ -405,7 +388,7 @@ export default function ControlsPanel({
           />
           <RangeControl
             id="trace-stroke-range"
-            label="Line Weight"
+            label="Line weight"
             value={traceStroke}
             onChange={setTraceStroke}
             min={RANGES.traceStroke.min}
@@ -417,12 +400,61 @@ export default function ControlsPanel({
         </CollapsibleSection>
       )}
 
+      {/* Color & Symmetry (color-field mode only) */}
+      {!isTrace && (
+      <CollapsibleSection title="Color and symmetry" defaultOpen={true}>
+        <SelectControl
+          id="curve-type-select"
+          label="Curve"
+          value={curveType}
+          onChange={setCurveType}
+          options={curveTypes}
+          tooltipMap={tooltips.curveType}
+          loading={loading}
+          getLabel={getSelectedLabel}
+        />
+
+        <SelectControl
+          id="gradient-map-select"
+          label="Gradient map"
+          value={gradientMap}
+          onChange={setGradientMap}
+          options={gradientMaps}
+          tooltipMap={tooltips.gradientMap}
+          loading={loading || allRGBMode}
+          getLabel={getSelectedLabel}
+        />
+
+        <SelectControl
+          id="color-progression-select"
+          label="Color progression"
+          value={colorProgression}
+          onChange={setColorProgression}
+          options={colorProgressions}
+          tooltipMap={tooltips.colorProgression}
+          loading={loading}
+          getLabel={getSelectedLabel}
+        />
+
+        <SelectControl
+          id="symmetry-mode-select"
+          label="Symmetry"
+          value={symmetryMode}
+          onChange={setSymmetryMode}
+          options={symmetryModes}
+          tooltipMap={tooltips.symmetryMode}
+          loading={loading}
+          getLabel={getSelectedLabel}
+        />
+      </CollapsibleSection>
+      )}
+
       {/* Growth Parameters (color-field mode only) */}
       {!isTrace && (
-      <CollapsibleSection title="Growth Parameters" defaultOpen={true}>
+      <CollapsibleSection title="Growth" defaultOpen={false}>
         <SelectControl
           id="growth-mode-select"
-          label="Growth Mode"
+          label="Growth mode"
           value={growthMode}
           onChange={setGrowthMode}
           options={growthModes}
@@ -433,7 +465,7 @@ export default function ControlsPanel({
 
         <SelectControl
           id="seed-shape-select"
-          label="Seed Shape"
+          label="Seed shape"
           value={seedShape}
           onChange={setSeedShape}
           options={seedShapes}
@@ -444,7 +476,7 @@ export default function ControlsPanel({
 
         <RangeControl
           id="branching-factor-range"
-          label="Branching Factor"
+          label="Branching factor"
           value={branchingFactor}
           onChange={setBranchingFactor}
           min={RANGES.branchingFactor.min}
@@ -456,7 +488,7 @@ export default function ControlsPanel({
 
         <RangeControl
           id="growth-rate-range"
-          label="Growth Rate"
+          label="Growth rate"
           value={growthRate}
           onChange={setGrowthRate}
           min={RANGES.growthRate.min}
@@ -480,64 +512,15 @@ export default function ControlsPanel({
       </CollapsibleSection>
       )}
 
-      {/* Color & Symmetry (color-field mode only) */}
-      {!isTrace && (
-      <CollapsibleSection title="Color & Symmetry" defaultOpen={true}>
-        <SelectControl
-          id="color-progression-select"
-          label="Color Progression"
-          value={colorProgression}
-          onChange={setColorProgression}
-          options={colorProgressions}
-          tooltipMap={tooltips.colorProgression}
-          loading={loading}
-          getLabel={getSelectedLabel}
-        />
-
-        <SelectControl
-          id="curve-type-select"
-          label="Curve Type"
-          value={curveType}
-          onChange={setCurveType}
-          options={curveTypes}
-          tooltipMap={tooltips.curveType}
-          loading={loading}
-          getLabel={getSelectedLabel}
-        />
-
-        <SelectControl
-          id="symmetry-mode-select"
-          label="Symmetry"
-          value={symmetryMode}
-          onChange={setSymmetryMode}
-          options={symmetryModes}
-          tooltipMap={tooltips.symmetryMode}
-          loading={loading}
-          getLabel={getSelectedLabel}
-        />
-      </CollapsibleSection>
-      )}
-
       {/* Finish / Effects (color-field mode only) - off in AllRGB to keep output exact */}
       {!isTrace && (
       <CollapsibleSection title="Finish" defaultOpen={false}>
         {allRGBMode && (
           <p className="finish-note">Finish effects are off in AllRGB mode to keep every color exact.</p>
         )}
-        <SelectControl
-          id="gradient-map-select"
-          label="Gradient Map"
-          value={gradientMap}
-          onChange={setGradientMap}
-          options={gradientMaps}
-          tooltipMap={tooltips.gradientMap}
-          loading={loading || allRGBMode}
-          getLabel={getSelectedLabel}
-        />
-
         <div className="control-row allrgb-toggle">
           <label className="control-label">
-            <LabelWithTooltip tooltip={tooltips.dithering} position="right">
+            <LabelWithTooltip tooltip={tooltips.dithering}>
               Dithering
             </LabelWithTooltip>
           </label>
@@ -555,7 +538,7 @@ export default function ControlsPanel({
 
         <div className="control-row allrgb-toggle">
           <label className="control-label">
-            <LabelWithTooltip tooltip={tooltips.antiAliasing} position="right">
+            <LabelWithTooltip tooltip={tooltips.antiAliasing}>
               Anti-aliasing
             </LabelWithTooltip>
           </label>
@@ -577,8 +560,8 @@ export default function ControlsPanel({
         {!isTrace && (
         <div className="control-row">
           <label htmlFor="distance-randomness-input" className="control-label">
-            <LabelWithTooltip tooltip={tooltips.distanceRandomness} position="right">
-              Distance Randomness
+            <LabelWithTooltip tooltip={tooltips.distanceRandomness}>
+              Distance randomness
             </LabelWithTooltip>
           </label>
           <input
@@ -599,8 +582,8 @@ export default function ControlsPanel({
         {!isTrace && (
         <div className="control-row">
           <label htmlFor="color-sample-size-input" className="control-label">
-            <LabelWithTooltip tooltip={tooltips.colorSampleSize} position="right">
-              Color Sample Size
+            <LabelWithTooltip tooltip={tooltips.colorSampleSize}>
+              Color sample size
             </LabelWithTooltip>
           </label>
           <input
@@ -620,7 +603,7 @@ export default function ControlsPanel({
 
         <RangeControl
           id="preview-size-range"
-          label="Preview Size"
+          label="Preview size"
           value={previewSize}
           onChange={setPreviewSize}
           min={RANGES.previewSize.min}
@@ -629,12 +612,21 @@ export default function ControlsPanel({
           tooltip={tooltips.previewSize}
           loading={loading}
         />
-        <div className="preview-size-readout">{previewSize} × {previewSize}</div>
+        <SelectControl
+          id="pattern-size-select"
+          label="Pattern size"
+          value={patternSize}
+          onChange={(v) => setPatternSize(Number(v))}
+          options={patternOptions}
+          tooltipMap={tooltips.patternSize}
+          loading={loading}
+          getLabel={getSelectedLabel}
+        />
 
         {!isTrace && setAllRGBMode && (
           <div className="control-row allrgb-toggle">
             <label className="control-label">
-              <LabelWithTooltip tooltip={tooltips.allRGBMode} position="right">
+              <LabelWithTooltip tooltip={tooltips.allRGBMode}>
                 AllRGB Mode
               </LabelWithTooltip>
             </label>
@@ -651,6 +643,41 @@ export default function ControlsPanel({
           </div>
         )}
       </CollapsibleSection>
+      <div className="plot-actions">
+        {settingsChanged ? (
+          <button type="button" className="gallery-action-btn" onClick={onRevert}>Revert</button>
+        ) : hasPlot && (isTrace || !allRGBMode) && (
+          <button type="button" className="gallery-action-btn" onClick={remix}
+            title="Pick a different curve and color" disabled={loading || exporting}>Remix</button>
+        )}
+        <button className="generate-button" type="button" onClick={onGenerate}
+          disabled={loading || exporting} title="Generate artwork (Space)">
+          {loading ? 'Plotting…' : settingsChanged ? 'Plot the new settings' : 'Generate artwork'}
+        </button>
+      </div>
+      <div className="control-actions-bar">
+        <button
+          onClick={dispatchToggleSettings}
+          className="gallery-action-btn"
+          type="button"
+          title="Saved to browser's local storage"
+          disabled={loading}
+        >
+          Load Config
+        </button>
+        <button
+          onClick={dispatchShowSaveDialog}
+          className="gallery-action-btn"
+          type="button"
+          title="Save current generation settings for later use"
+          disabled={loading}
+        >
+          Save Config
+        </button>
+      </div>
+
     </div>
   );
 }
+
+export default React.memo(ControlsPanel);

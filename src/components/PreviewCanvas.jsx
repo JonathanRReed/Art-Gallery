@@ -32,13 +32,18 @@ function drawPlaceholder(ctx, w, h, imgWidth) {
   ctx.fillText('DOWNLOAD PNG TO SAVE', w / 2, h / 2 + 36);
 }
 
+function releaseCanvas(canvas) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 function drawDownsampledThumbnail(ctx, imageData, srcW, srcH, dstW, dstH) {
+  const tmpCanvas = document.createElement('canvas');
   try {
     const scale = Math.min(dstW / srcW, dstH / srcH);
     const thumbW = Math.max(1, Math.floor(srcW * scale));
     const thumbH = Math.max(1, Math.floor(srcH * scale));
 
-    const tmpCanvas = document.createElement('canvas');
     tmpCanvas.width = srcW;
     tmpCanvas.height = srcH;
     const tmpCtx = tmpCanvas.getContext('2d');
@@ -57,17 +62,22 @@ function drawDownsampledThumbnail(ctx, imageData, srcW, srcH, dstW, dstH) {
     ctx.drawImage(tmpCanvas, offsetX, offsetY, thumbW, thumbH);
   } catch {
     drawPlaceholder(ctx, dstW, dstH, srcW, srcH);
+  } finally {
+    releaseCanvas(tmpCanvas);
   }
 }
 
 const PreviewCanvas = forwardRef(function PreviewCanvas({
   imageData,
   loading,
+  title,
+  pixelated,
   width = 512,
   height = 512,
   canvasRef,
   metadata = null,
   metaLabel: metaLabelOverride = null,
+  resetSignal = 0,
 }, ref) {
   const localRef = useRef(null);
   const actualRef = canvasRef || ref || localRef;
@@ -76,10 +86,70 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const dragStart = useRef({ x: 0, y: 0 });
-  const panStart = useRef({ x: 0, y: 0 });
 
   const hasImage = imageData instanceof Uint8ClampedArray;
+  const hasImageRef = useRef(hasImage);
+  hasImageRef.current = hasImage;
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  const pointersRef = useRef(new Map());
+  const gestureRef = useRef({
+    mode: 'none',
+    startX: 0,
+    startY: 0,
+    panStartX: 0,
+    panStartY: 0,
+    pinchDist: 0,
+    pinchZoom: 1,
+    pinchMidX: 0,
+    pinchMidY: 0,
+    wrapperWidth: 0,
+  });
+  const rafRef = useRef(0);
+  const zoomLabelRef = useRef(null);
+
+  const applyTransform = useCallback((x, y, z) => {
+    const canvas = actualRef.current;
+    if (canvas) {
+      canvas.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+    }
+    if (zoomLabelRef.current) {
+      zoomLabelRef.current.textContent = `${Math.round(z * 100)}%`;
+    }
+  }, [actualRef]);
+
+  const scheduleTransform = useCallback(() => {
+    if (rafRef.current) return;
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = 0;
+      applyTransform(panRef.current.x, panRef.current.y, zoomRef.current);
+    });
+  }, [applyTransform]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+    };
+  }, []);
+
+  // Reset zoom/pan when a new plot starts without remounting the canvas DOM node.
+  useEffect(() => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    pointersRef.current.clear();
+    gestureRef.current.mode = 'none';
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setIsDragging(false);
+    applyTransform(0, 0, 1);
+  }, [resetSignal, applyTransform]);
 
   useEffect(() => {
     const canvas = actualRef.current;
@@ -111,22 +181,30 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
           } else {
             ctx.clearRect(0, 0, width, height);
             const tmpCanvas = document.createElement('canvas');
-            tmpCanvas.width = imgWidth;
-            tmpCanvas.height = imgHeight;
-            const tmpCtx = tmpCanvas.getContext('2d');
-            tmpCtx.putImageData(new ImageData(imageData, imgWidth, imgHeight), 0, 0);
-            ctx.drawImage(tmpCanvas, 0, 0, width, height);
+            try {
+              tmpCanvas.width = imgWidth;
+              tmpCanvas.height = imgHeight;
+              tmpCanvas.getContext('2d').putImageData(new ImageData(imageData, imgWidth, imgHeight), 0, 0);
+              ctx.imageSmoothingEnabled = !pixelated;
+              ctx.drawImage(tmpCanvas, 0, 0, width, height);
+            } finally {
+              releaseCanvas(tmpCanvas);
+            }
           }
         } else {
           const imgSize = Math.sqrt(pixelCount);
           if (Math.floor(imgSize) === imgSize) {
             ctx.clearRect(0, 0, width, height);
             const tmpCanvas = document.createElement('canvas');
-            tmpCanvas.width = imgSize;
-            tmpCanvas.height = imgSize;
-            const tmpCtx = tmpCanvas.getContext('2d');
-            tmpCtx.putImageData(new ImageData(imageData, imgSize, imgSize), 0, 0);
-            ctx.drawImage(tmpCanvas, 0, 0, width, height);
+            try {
+              tmpCanvas.width = imgSize;
+              tmpCanvas.height = imgSize;
+              tmpCanvas.getContext('2d').putImageData(new ImageData(imageData, imgSize, imgSize), 0, 0);
+              ctx.imageSmoothingEnabled = !pixelated;
+              ctx.drawImage(tmpCanvas, 0, 0, width, height);
+            } finally {
+              releaseCanvas(tmpCanvas);
+            }
           } else {
             console.error(`Invalid image data size: ${imageData.length} bytes doesn't match any expected dimensions`);
             ctx.clearRect(0, 0, width, height);
@@ -139,95 +217,222 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
     } else {
       ctx.clearRect(0, 0, width, height);
     }
-  }, [imageData, width, height, actualRef, metadata, hasImage]);
+  }, [imageData, width, height, actualRef, metadata, hasImage, pixelated]);
 
-  const handleWheel = useCallback((e) => {
-    if (!hasImage) return;
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? -0.1 : 0.1;
-    setZoom((z) => {
-      const next = Math.min(Math.max(z + delta, 1), 4);
-      return next;
-    });
-  }, [hasImage]);
-
-  const handleMouseDown = useCallback((e) => {
-    if (!hasImage || zoom <= 1) return;
-    setIsDragging(true);
-    dragStart.current = { x: e.clientX, y: e.clientY };
-    panStart.current = { ...pan };
-  }, [hasImage, zoom, pan]);
-
-  const handleMouseMove = useCallback((e) => {
-    if (!isDragging) return;
-    const dx = e.clientX - dragStart.current.x;
-    const dy = e.clientY - dragStart.current.y;
-    setPan({
-      x: panStart.current.x + dx,
-      y: panStart.current.y + dy,
-    });
-  }, [isDragging]);
-
-  const handleMouseUp = useCallback(() => {
-    setIsDragging(false);
+  // Register the wheel listener once; read live state from refs to avoid
+  // removing and re-adding the listener on every wheel tick.
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const onWheel = (e) => {
+      // Let the page scroll once the artwork fits and preserve browser zoom.
+      if (!hasImageRef.current || e.ctrlKey || (zoomRef.current === 1 && e.deltaY > 0)) return;
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.1 : 0.1;
+      setZoom((z) => {
+        const next = Math.min(Math.max(Math.round((z + delta) * 100) / 100, 1), 4);
+        zoomRef.current = next;
+        return next;
+      });
+    };
+    wrapper.addEventListener('wheel', onWheel, { passive: false });
+    return () => wrapper.removeEventListener('wheel', onWheel);
   }, []);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const limit = (zoom - 1) * wrapper.clientWidth / 2;
+    const clampedX = Math.min(limit, Math.max(-limit, panRef.current.x));
+    const clampedY = Math.min(limit, Math.max(-limit, panRef.current.y));
+    panRef.current = { x: clampedX, y: clampedY };
+    setPan((prev) => (prev.x === clampedX && prev.y === clampedY ? prev : { x: clampedX, y: clampedY }));
+  }, [zoom]);
+
+  const handlePointerDown = useCallback((e) => {
+    if (!hasImageRef.current) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const pointers = pointersRef.current;
+    // At 1x zoom with a single pointer, let native touch scroll / click pass through.
+    if (zoomRef.current <= 1 && pointers.size === 0) return;
+
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic or already-released pointers can throw NotFoundError.
+    }
+
+    const wrapperWidth = e.currentTarget.clientWidth;
+    if (pointers.size === 1) {
+      gestureRef.current = {
+        mode: 'pan',
+        startX: e.clientX,
+        startY: e.clientY,
+        panStartX: panRef.current.x,
+        panStartY: panRef.current.y,
+        pinchDist: 0,
+        pinchZoom: zoomRef.current,
+        pinchMidX: 0,
+        pinchMidY: 0,
+        wrapperWidth,
+      };
+      setIsDragging(true);
+    } else if (pointers.size === 2) {
+      const [p1, p2] = Array.from(pointers.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      gestureRef.current = {
+        mode: 'pinch',
+        startX: 0,
+        startY: 0,
+        panStartX: panRef.current.x,
+        panStartY: panRef.current.y,
+        pinchDist: Math.max(dist, 1),
+        pinchZoom: zoomRef.current,
+        pinchMidX: (p1.x + p2.x) / 2,
+        pinchMidY: (p1.y + p2.y) / 2,
+        wrapperWidth,
+      };
+      setIsDragging(true);
+    }
+  }, []);
+
+  const handlePointerMove = useCallback((e) => {
+    const pointers = pointersRef.current;
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    const g = gestureRef.current;
+    if (g.mode === 'pan' && pointers.size === 1) {
+      const dx = e.clientX - g.startX;
+      const dy = e.clientY - g.startY;
+      const limit = (zoomRef.current - 1) * g.wrapperWidth / 2;
+      panRef.current = {
+        x: Math.min(limit, Math.max(-limit, g.panStartX + dx)),
+        y: Math.min(limit, Math.max(-limit, g.panStartY + dy)),
+      };
+      scheduleTransform();
+    } else if (g.mode === 'pinch' && pointers.size >= 2) {
+      const iter = pointers.values();
+      const p1 = iter.next().value;
+      const p2 = iter.next().value;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const nextZoom = Math.min(4, Math.max(1, Math.round((g.pinchZoom * (dist / g.pinchDist)) * 100) / 100));
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const limit = (nextZoom - 1) * g.wrapperWidth / 2;
+      zoomRef.current = nextZoom;
+      panRef.current = {
+        x: Math.min(limit, Math.max(-limit, g.panStartX + (midX - g.pinchMidX))),
+        y: Math.min(limit, Math.max(-limit, g.panStartY + (midY - g.pinchMidY))),
+      };
+      scheduleTransform();
+    }
+  }, [scheduleTransform]);
+
+  const handlePointerUp = useCallback((e) => {
+    const pointers = pointersRef.current;
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+
+    if (pointers.size === 1 && zoomRef.current > 1) {
+      // Smoothly transition from 2-finger pinch back to 1-finger pan without jumping.
+      const remaining = pointers.values().next().value;
+      gestureRef.current.mode = 'pan';
+      gestureRef.current.startX = remaining.x;
+      gestureRef.current.startY = remaining.y;
+      gestureRef.current.panStartX = panRef.current.x;
+      gestureRef.current.panStartY = panRef.current.y;
+      return;
+    }
+
+    if (pointers.size === 0) {
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
+      gestureRef.current.mode = 'none';
+      applyTransform(panRef.current.x, panRef.current.y, zoomRef.current);
+      setZoom(zoomRef.current);
+      setPan({ x: panRef.current.x, y: panRef.current.y });
+      setIsDragging(false);
+    }
+  }, [applyTransform]);
 
   const resetView = useCallback(() => {
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    zoomRef.current = 1;
+    panRef.current = { x: 0, y: 0 };
     setZoom(1);
     setPan({ x: 0, y: 0 });
-  }, []);
+    applyTransform(0, 0, 1);
+  }, [applyTransform]);
 
-  const zoomIn = useCallback(() => setZoom((z) => Math.min(z + 0.25, 4)), []);
-  const zoomOut = useCallback(() => setZoom((z) => Math.max(z - 0.25, 1)), []);
+  const zoomIn = useCallback(() => setZoom((z) => {
+    const next = Math.min(z + 0.25, 4);
+    zoomRef.current = next;
+    return next;
+  }), []);
+  const zoomOut = useCallback(() => setZoom((z) => {
+    const next = Math.max(z - 0.25, 1);
+    zoomRef.current = next;
+    return next;
+  }), []);
 
   const transformStyle = {
-    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-    cursor: isDragging ? 'grabbing' : zoom > 1 ? 'grab' : 'crosshair',
+    imageRendering: pixelated ? 'pixelated' : 'auto',
+    transform: `translate(${panRef.current.x}px, ${panRef.current.y}px) scale(${zoomRef.current})`,
+    cursor: isDragging ? 'grabbing' : zoom > 1 ? 'grab' : 'default',
+    willChange: isDragging || zoom > 1 ? 'transform' : 'auto',
   };
 
   const metaLabel = metaLabelOverride || (metadata ? `${metadata.width || width} × ${metadata.height || height}` : null);
 
   return (
     <div className="preview-canvas-frame">
-      <div className="preview-plate crop">
-        <span className="crop-tr"></span><span className="crop-bl"></span>
+      <div className="preview-plate">
         <div
-        ref={wrapperRef}
-        className="preview-canvas-viewport"
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        role="img"
-        aria-label={loading ? 'Generating artwork preview' : 'Artwork preview'}
-      >
-        <canvas
-          ref={actualRef}
-          width={width}
-          height={height}
-          className="preview-canvas"
-          style={transformStyle}
-        />
-        {loading && (
-          <div className="preview-loading-overlay">
-            <div className="preview-loading-spinner" aria-hidden="true" />
-            <div className="preview-loading-text">
-              <p className="preview-loading-title">
-                Plotting<span className="preview-cursor-blink">_</span>
-              </p>
-              <p className="preview-loading-subtitle">Rendering the current settings</p>
+          ref={wrapperRef}
+          className="preview-canvas-viewport"
+          style={{ touchAction: zoom > 1 ? 'none' : 'auto' }}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onLostPointerCapture={handlePointerUp}
+          role="img"
+          aria-label={loading ? 'Generating artwork preview' : `Artwork preview: ${title}`}
+        >
+          <canvas
+            ref={actualRef}
+            width={width}
+            height={height}
+            className="preview-canvas"
+            style={transformStyle}
+          />
+          {loading && !hasImage && (
+            <div className="preview-loading-overlay">
+              <div className="preview-loading-spinner" aria-hidden="true" />
+              <div className="preview-loading-text">
+                <p className="preview-loading-title">
+                  Plotting<span className="preview-cursor-blink">_</span>
+                </p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
         </div>
       </div>
 
       <div className="preview-meta-bar">
-        {metaLabel && (
-          <span className="preview-meta-dimensions">{metaLabel}</span>
-        )}
-        {hasImage && (
+        <div className="preview-title">
+          <h2>{title}</h2>
+          {metaLabel && <span className="preview-meta-dimensions">{metaLabel}</span>}
+        </div>
+        {hasImage && !loading && (
           <div className="preview-zoom-controls">
             <button
               type="button"
@@ -239,7 +444,7 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
             >
               −
             </button>
-            <span className="preview-zoom-level">{Math.round(zoom * 100)}%</span>
+            <span ref={zoomLabelRef} className="preview-zoom-level">{Math.round(zoom * 100)}%</span>
             <button
               type="button"
               className="gallery-action-btn zoom-btn"
@@ -267,4 +472,4 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
   );
 });
 
-export default PreviewCanvas;
+export default React.memo(PreviewCanvas);

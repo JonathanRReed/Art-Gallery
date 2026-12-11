@@ -33,55 +33,23 @@ const studySchema = {
   structuredData={[studySchema]}
 >
   <div class="gallery-container">
-    <header class="section-head gallery-head">
-      <p class="eyebrow">Collection</p>
+    <header class="gallery-head">
       <h1 class="gallery-header">Gallery</h1>
+      <a class="btn-accent" href="/">Open generator</a>
     </header>
-    <p class="mono-text gallery-byline">
-      Updated <time datetime="2026-08-04">August 4, 2026</time>.
-    </p>
-    <p class="gallery-intro">
-      This is where saved runs from the generator end up. Every piece keeps the
-      settings that made it, so you can open one back up and see which seed,
-      curve, symmetry or color choice is actually doing the work.
-    </p>
-    <details class="gallery-notes">
-      <summary>Gallery notes</summary>
-      <p class="gallery-intro">
-        The pieces worth keeping usually have one clear thing going on: a curve
-        that holds a readable structure, a seed that lands on balanced density,
-        or a color order that makes the path visible. When a piece is doing four
-        things at once it is hard to tell which setting earned it.
-      </p>
-      <p class="gallery-intro">
-        A run of related images is more useful than one good image. Change a
-        single parameter, save each result, and you can watch the pattern get
-        denser, noisier, or more readable as the number moves. Then throw out
-        the near-duplicates and go back to the generator with a direction worth
-        pushing.
-      </p>
-    </details>
-    <p class="gallery-links">
-      <a href="/">Open generator</a>
-      <a href="/about/">Read process notes</a>
-    </p>
 
-    <!-- ===================== REFERENCE STUDIES ===================== -->
+    <GalleryPage client:load />
+
     <section id="studies" class="studies" aria-labelledby="studies-title">
       <header class="section-head">
-        <p class="eyebrow">Reference studies</p>
-        <h2 id="studies-title" class="section-title">Six pieces worth keeping</h2>
-        <p class="section-desc">
-          The thumbnails below are rendered live by the same worker the
-          generator uses, not stored as flat images.
-        </p>
+        <h2 id="studies-title" class="section-title">Reference studies</h2>
+        <a href="/about/">Read process notes</a>
       </header>
 
       <ol class="studies-list">
         {studies.map((study) => (
           <li class="study" id={`study-${study.id}`}>
-            <div class="study-plate crop">
-              <span class="crop-tr"></span><span class="crop-bl"></span>
+            <div class="study-plate">
               {/* role="img" + aria-label give the canvas the same accessible
                   description an <img alt> would carry; the text inside the
                   canvas is the fallback when the element cannot draw. */}
@@ -101,14 +69,17 @@ const studySchema = {
               <p class="study-mode mono">{study.mode === "Trace" ? "Line trace" : "Color field"}</p>
               <h3 class="study-name">{study.name}</h3>
               <p class="study-blurb">{study.blurb}</p>
-              <dl class="study-recipe">
+              <details>
+                <summary>Recipe</summary>
+                <dl class="study-recipe">
                 {study.recipe.map((row) => (
                   <div class="study-recipe-row">
                     <dt>{row.label}</dt>
                     <dd>{row.value}</dd>
                   </div>
                 ))}
-              </dl>
+                </dl>
+              </details>
               <a
                 class="study-plot-link"
                 href="/#generator"
@@ -122,8 +93,22 @@ const studySchema = {
       </ol>
     </section>
 
-    <h2 class="section-title studies-saved-title">Your saved studies</h2>
-    <GalleryPage client:idle />
+    <details class="gallery-notes">
+      <summary>Gallery notes</summary>
+      <p class="gallery-intro">
+        The pieces worth keeping usually have one clear thing going on: a curve
+        that holds a readable structure, a seed that lands on balanced density,
+        or a color order that makes the path visible. When a piece is doing four
+        things at once it is hard to tell which setting earned it.
+      </p>
+      <p class="gallery-intro">
+        A run of related images is more useful than one good image. Change a
+        single parameter, save each result, and you can watch the pattern get
+        denser, noisier, or more readable as the number moves. Then throw out
+        the near-duplicates and go back to the generator with a direction worth
+        pushing.
+      </p>
+    </details>
   </div>
 </BaseLayout>
 
@@ -155,28 +140,65 @@ const studySchema = {
         });
       }
 
-      var canvases = Array.prototype.slice
+      var studyCache = window.__aagStudyCache || (window.__aagStudyCache = new Map());
+      function studyKey(params, size) {
+        return JSON.stringify([
+          params.renderMode || "fill", params.curveType, params.seed, params.growthMode,
+          params.seedShape, params.symmetryMode, params.colorProgression, params.gradientMap,
+          params.branchingFactor, params.growthRate, params.randomness, params.distanceRandomness,
+          params.colorSampleSize, Boolean(params.dithering), Boolean(params.antiAliasing),
+          Boolean(params.allRGBMode), params.traceStroke, params.traceDensity, size, params.patternSize,
+        ]);
+      }
+
+      var rawCanvases = Array.prototype.slice
         .call(document.querySelectorAll("[data-study-canvas]"))
         .filter(function (c) { return !c.dataset.rendered; });
+      if (!rawCanvases.length) return;
+
+      var canvases = [];
+      for (var i = 0; i < rawCanvases.length; i++) {
+        var c = rawCanvases[i];
+        var p;
+        try { p = JSON.parse(c.dataset.studyParams); }
+        catch (err) { c.dataset.rendered = "1"; continue; }
+        var sz = c.width || 128;
+        var key = studyKey(p, sz);
+        var cached = studyCache.get(key);
+        if (cached && cached.buffer) {
+          try {
+            c.getContext("2d").putImageData(new ImageData(cached.buffer, sz, sz), 0, 0);
+            c.closest(".study-plate").classList.add("is-rendered");
+            c.dataset.rendered = "1";
+            continue;
+          } catch (err) {}
+        }
+        canvases.push({ canvas: c, params: p, size: sz, key: key });
+      }
       if (!canvases.length) return;
 
       var next = 0;
       var pool = Math.min(3, canvases.length);
       function pump(worker) {
         if (!worker || next >= canvases.length) { if (worker) worker.terminate(); return; }
-        var canvas = canvases[next++];
-        var params;
-        try { params = JSON.parse(canvas.dataset.studyParams); }
-        catch (err) { canvas.dataset.rendered = "1"; return pump(worker); }
-        var size = canvas.width || 128;
+        var item = canvases[next++];
+        var canvas = item.canvas;
+        var params = item.params;
+        var size = item.size;
+        var key = item.key;
         worker.onmessage = function (e) {
           if (e.data.error) { canvas.dataset.rendered = "1"; return pump(worker); }
           if (!e.data.buffer) return;
           // Live frames show the field growing; the last message is the finished piece.
           try {
-            var buf = new Uint8ClampedArray(e.data.buffer);
+            var buf = e.data.buffer instanceof Uint8ClampedArray
+              ? e.data.buffer
+              : new Uint8ClampedArray(e.data.buffer);
             canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
             canvas.closest(".study-plate").classList.add("is-rendered");
+            if (!e.data.preview) {
+              studyCache.set(key, { buffer: buf, width: size });
+            }
           } catch (err) {}
           if (!e.data.preview) {
             canvas.dataset.rendered = "1";
@@ -213,25 +235,24 @@ const studySchema = {
     margin: 0;
     padding: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
     gap: 1.5rem;
   }
 
   .study {
     display: flex;
     flex-direction: column;
-    gap: 0.9rem;
-    background: var(--paper);
-    border: var(--surface-border);
-    padding: 1rem;
+    gap: 1.1rem;
+    min-width: 0;
   }
 
   .study-plate {
     position: relative;
     margin: 0;
     aspect-ratio: 1 / 1;
-    background: var(--paper-2);
-    border: 1px solid var(--line);
+    background: var(--paper);
+    padding: 4%;
+    box-shadow: 0 1px 4px #11182e1a, 0 12px 30px -15px #11182e36;
     overflow: hidden;
   }
 
@@ -239,7 +260,7 @@ const studySchema = {
     width: 100%;
     height: 100%;
     display: block;
-    image-rendering: pixelated;
+
     opacity: 0;
     transition: opacity var(--transition-slow);
   }
@@ -282,7 +303,7 @@ const studySchema = {
   .study-name {
     margin: 0;
     font-family: var(--font-display);
-    font-size: 1.35rem;
+    font-size: 1.65rem;
     font-weight: 480;
     letter-spacing: -0.01em;
     color: var(--ink);
@@ -333,11 +354,8 @@ const studySchema = {
   .study-plot-link {
     align-self: flex-start;
     margin-top: 0.4rem;
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink);
+    font-size: 0.94rem;
+    color: var(--accent-strong);
     text-decoration: underline;
     text-underline-offset: 0.25em;
   }
@@ -346,9 +364,20 @@ const studySchema = {
     color: var(--accent-strong);
   }
 
-  .studies-saved-title {
-    margin: var(--section-gap) 0 1rem;
+  .gallery-head, .studies .section-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 1rem;
   }
+  .studies .section-head a { text-decoration: underline; }
+  summary { cursor: pointer; }
+  .study-body { flex: 1; }
+  .study-body details { margin-top: auto; }
+  .study { padding-bottom: 1rem; }
+  .study-mode { font-size: 0.72rem; }
+  .study-plate { width: 100%; }
 
   @media (max-width: 520px) {
     .study-recipe-row {

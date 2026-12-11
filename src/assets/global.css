@@ -2,48 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ============================================================
-   DRAFTING STUDIO - design system
-   A precision-instrument aesthetic for a deterministic,
-   coordinate-based generative-art tool. Warm paper, graphite
-   ink, one oxide plot-accent, a real graph-paper grid,
-   hairline rules, and functional monospace data.
-   ============================================================ */
+@font-face {
+  font-family: Fraunces;
+  src: url("/fonts/Fraunces-Print.ttf") format("truetype");
+  font-weight: 460 480;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/IBMPlexMono-Regular.ttf") format("truetype");
+  font-display: swap;
+}
 
 @layer base {
   :root {
-    /* Surfaces - the drafting table holds the grid; sheets sit on it */
-    --table: #e7e1d3;          /* page ground (warm bone, holds the grid) */
-    --paper: #faf7ef;          /* the sheet / primary card (bright, crisp) */
-    --paper-2: #efe9dc;        /* inset / alternate sheet */
-
-    /* Graphite ink */
-    --ink: #1f1d17;            /* primary text & structural lines */
-    --ink-2: #6b6757;          /* secondary text */
-    --ink-3: #67634f;          /* faint labels - kept >=4.5:1 on every surface */
-
-    /* Lines */
-    --line: rgba(31, 29, 23, 0.14);        /* hairline divider */
-    --line-strong: rgba(31, 29, 23, 0.30); /* sheet edge */
-    --control-edge: rgba(31, 29, 23, 0.50); /* active-control boundary (>=3:1) */
-    --rule: #1f1d17;                        /* emphasised structural border */
-    --error: #c2392a;                       /* error indicator */
-
-    /* Graph-paper grid - faint blueprint blue (warm paper + blue grid + oxide redline) */
-    --grid: rgba(40, 68, 120, 0.05);        /* fine cells */
-    --grid-strong: rgba(40, 68, 120, 0.09); /* every 5th cell */
-
-    /* Oxide plot accent (the pen) */
-    --accent: #bc3f1c;
-    --accent-strong: #9c3013;  /* small text / hover - passes contrast on paper */
-    --accent-soft: rgba(188, 63, 28, 0.12);
-    --accent-ink: #faf6ed;     /* text drawn on accent */
-
-    --overlay: rgba(245, 241, 232, 0.88);
-    --vignette: rgba(31, 29, 23, 0.06);
+    --table: #f2f3f6;
+    --paper: #fff;
+    --paper-2: #ebeef4;
+    --ink: #171a27;
+    --ink-2: #505767;
+    --ink-3: #5c6271;
+    --line: rgb(23 26 39 / 12%);
+    --line-strong: rgb(23 26 39 / 24%);
+    --control-edge: rgb(23 26 39 / 52%);
+    --rule: var(--ink);
+    --error: #ae223d;
+    --accent: #3d44c7;
+    --accent-strong: #292f9e;
+    --accent-soft: #e8eaff;
+    --accent-ink: #fff;
+    --overlay: rgb(237 240 248 / 90%);
 
     --font-display: "Fraunces", "Hoefler Text", Georgia, serif;
-    --font-sans: "Archivo", system-ui, "Helvetica Neue", Arial, sans-serif;
+    --font-sans: "Helvetica Neue", Arial, system-ui, sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
     --text-xs: 0.75rem;
@@ -77,7 +68,7 @@
     /* Surface language - ONE border for interior sheets, a stronger one for chrome */
     --surface-border: 1px solid var(--line-strong);
     --border-strong: 1px solid var(--rule);    /* modals / header-footer dividers only */
-    --radius: 0;                                /* square is the system */
+    --radius: 0.4rem;
     --pad-panel: 1.25rem;                       /* primary container padding */
     --pad-dense: 0.85rem;                       /* compact / info-cell padding */
     --accent-stripe: 3px solid var(--accent);   /* the one emphasis technique */
@@ -104,30 +95,22 @@
   }
 
   .dark-theme {
-    --table: #14130d;
-    --paper: #1d1b14;
-    --paper-2: #24221a;
-
-    --ink: #f3eee0;
-    --ink-2: #aaa48f;
-    --ink-3: #908b78;
-
-    --line: rgba(243, 238, 224, 0.14);
-    --line-strong: rgba(243, 238, 224, 0.26);
-    --control-edge: rgba(243, 238, 224, 0.42);
-    --rule: #f3eee0;
-    --error: #ff6b5c;
-
-    --grid: rgba(150, 178, 230, 0.06);
-    --grid-strong: rgba(150, 178, 230, 0.10);
-
-    --accent: #ff6a40;
-    --accent-strong: #ff8a66;
-    --accent-soft: rgba(255, 106, 64, 0.16);
-    --accent-ink: #14130d;
-
-    --overlay: rgba(20, 19, 13, 0.88);
-    --vignette: rgba(8, 7, 3, 0.16);
+    color-scheme: dark;
+    --table: #141620;
+    --paper: #20232f;
+    --paper-2: #2a2e3c;
+    --ink: #f4f5fb;
+    --ink-2: #c4c9d9;
+    --ink-3: #abb3c9;
+    --line: rgb(215 220 255 / 14%);
+    --line-strong: rgb(215 220 255 / 29%);
+    --control-edge: rgb(215 220 255 / 50%);
+    --error: #ff99a5;
+    --accent: #abb3ff;
+    --accent-strong: #c8cdff;
+    --accent-soft: #333758;
+    --accent-ink: #121526;
+    --overlay: rgb(15 18 30 / 90%);
   }
 
   html,
@@ -141,7 +124,7 @@
     font-family: var(--font-sans);
     font-size: 16px;
     line-height: 1.6;
-    overflow-x: hidden;
+    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
@@ -152,41 +135,6 @@
     background: var(--accent);
     color: var(--accent-ink);
   }
-}
-
-/* ---- Drafting-table background: graph grid + paper grain -------- */
-.page-background {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-color: var(--table);
-  background-image:
-    linear-gradient(var(--grid) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid) 1px, transparent 1px),
-    linear-gradient(var(--grid-strong) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-strong) 1px, transparent 1px);
-  background-size:
-    var(--cell) var(--cell),
-    var(--cell) var(--cell),
-    calc(var(--cell) * 5) calc(var(--cell) * 5),
-    calc(var(--cell) * 5) calc(var(--cell) * 5);
-  box-shadow: inset 0 0 min(16vw, 180px) var(--vignette);
-}
-
-.page-background::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.5;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
-}
-
-.dark-theme .page-background::after {
-  mix-blend-mode: screen;
-  opacity: 0.6;
 }
 
 /* ---- Typography ------------------------------------------------- */
@@ -282,6 +230,7 @@ strong {
   left: 1rem;
   top: 1rem;
   z-index: 10000;
+  clip-path: inset(50%);
   transform: translateY(-160%);
   background: var(--ink);
   color: var(--table);
@@ -296,6 +245,7 @@ strong {
 }
 
 .skip-link:focus {
+  clip-path: none;
   transform: translateY(0);
 }
 
@@ -417,11 +367,9 @@ strong {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.94rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
+  border-radius: var(--radius);
   text-decoration: none;
   padding: 0.8rem 1.25rem;
   min-height: 44px;
@@ -567,11 +515,9 @@ strong {
 
 .info-actions a,
 .gallery-links a {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.94rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  border-radius: var(--radius);
   text-decoration: none;
   padding: 0.7rem 1.1rem;
   border: 1px solid var(--rule);
@@ -588,7 +534,7 @@ strong {
 
 @media (min-width: 760px) {
   .info-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
   }
 }
 

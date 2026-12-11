@@ -23,59 +23,102 @@ function seededShuffle(array, seed) {
   return rand;
 }
 
-// ─── Binary Min-Heap PriorityQueue ───
-// Replaces the old O(n) array scan with O(log n) push/pop.
+// ─── Binary Min-Heap PriorityQueue (Typed-Array Backed) ───
+// O(log n) push/pop with zero per-node object/array allocations.
+// Preserves exact (priority, seq) ordering.
 class PriorityQueue {
-  constructor() {
-    this.heap = [];           // stores { item, priority }
-    this._index = 0;          // tie-breaker for stable ordering
+  constructor(initialCap = 4096) {
+    this._cap = initialCap;
+    this._xs = new Int32Array(initialCap);
+    this._ys = new Int32Array(initialCap);
+    this._pris = new Float64Array(initialCap);
+    this._seqs = new Int32Array(initialCap);
+    this._len = 0;
+    this._index = 0;
+    this.popX = 0;
+    this.popY = 0;
   }
-  push(item, priority) {
-    const node = { item, priority, seq: this._index++ };
-    this.heap.push(node);
-    this._siftUp(this.heap.length - 1);
+  _grow() {
+    const nextCap = this._cap << 1;
+    const xs = new Int32Array(nextCap);
+    const ys = new Int32Array(nextCap);
+    const pris = new Float64Array(nextCap);
+    const seqs = new Int32Array(nextCap);
+    xs.set(this._xs);
+    ys.set(this._ys);
+    pris.set(this._pris);
+    seqs.set(this._seqs);
+    this._xs = xs;
+    this._ys = ys;
+    this._pris = pris;
+    this._seqs = seqs;
+    this._cap = nextCap;
   }
-  pop() {
-    if (this.heap.length === 0) return null;
-    const top = this.heap[0].item;
-    const last = this.heap.pop();
-    if (this.heap.length > 0) {
-      this.heap[0] = last;
-      this._siftDown(0);
-    }
-    return top;
-  }
-  get length() {
-    return this.heap.length;
-  }
-  _siftUp(i) {
-    const node = this.heap[i];
+  pushXY(x, y, priority) {
+    const len = this._len;
+    if (len >= this._cap) this._grow();
+    const seq = this._index++;
+    const xs = this._xs, ys = this._ys, pris = this._pris, seqs = this._seqs;
+    let i = len;
+    this._len = len + 1;
     while (i > 0) {
       const parent = (i - 1) >>> 1;
-      if (this._compare(node, this.heap[parent]) >= 0) break;
-      this.heap[i] = this.heap[parent];
+      const pp = pris[parent];
+      if (priority > pp || (priority === pp && seq >= seqs[parent])) break;
+      xs[i] = xs[parent];
+      ys[i] = ys[parent];
+      pris[i] = pp;
+      seqs[i] = seqs[parent];
       i = parent;
     }
-    this.heap[i] = node;
+    xs[i] = x;
+    ys[i] = y;
+    pris[i] = priority;
+    seqs[i] = seq;
   }
-  _siftDown(i) {
-    const len = this.heap.length;
-    const node = this.heap[i];
-    while (true) {
-      let left = (i << 1) + 1;
-      let right = left + 1;
-      let smallest = i;
-      if (left < len && this._compare(this.heap[left], this.heap[smallest]) < 0) smallest = left;
-      if (right < len && this._compare(this.heap[right], this.heap[smallest]) < 0) smallest = right;
-      if (smallest === i) break;
-      this.heap[i] = this.heap[smallest];
-      i = smallest;
+  popXY() {
+    const len = this._len;
+    if (len === 0) return false;
+    const xs = this._xs, ys = this._ys, pris = this._pris, seqs = this._seqs;
+    this.popX = xs[0];
+    this.popY = ys[0];
+    const lastIdx = len - 1;
+    this._len = lastIdx;
+    if (lastIdx > 0) {
+      const lx = xs[lastIdx], ly = ys[lastIdx], lp = pris[lastIdx], ls = seqs[lastIdx];
+      // Preserve the original _siftDown behavior (writes node at root, compares
+      // against heap[smallest] without re-writing node at each level) so every
+      // existing recipe regenerates bit-identical pixels.
+      xs[0] = lx; ys[0] = ly; pris[0] = lp; seqs[0] = ls;
+      let i = 0;
+      while (true) {
+        const left = (i << 1) + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < lastIdx) {
+          const dp = pris[left] - pris[smallest];
+          if (dp < 0 || (dp === 0 && seqs[left] < seqs[smallest])) smallest = left;
+        }
+        if (right < lastIdx) {
+          const dp = pris[right] - pris[smallest];
+          if (dp < 0 || (dp === 0 && seqs[right] < seqs[smallest])) smallest = right;
+        }
+        if (smallest === i) break;
+        xs[i] = xs[smallest];
+        ys[i] = ys[smallest];
+        pris[i] = pris[smallest];
+        seqs[i] = seqs[smallest];
+        i = smallest;
+      }
+      xs[i] = lx;
+      ys[i] = ly;
+      pris[i] = lp;
+      seqs[i] = ls;
     }
-    this.heap[i] = node;
+    return true;
   }
-  _compare(a, b) {
-    if (a.priority !== b.priority) return a.priority - b.priority;
-    return a.seq - b.seq;
+  get length() {
+    return this._len;
   }
 }
 
@@ -87,20 +130,34 @@ class PriorityQueue {
 // generator has ever plotted, so it stays: changing it would change the pixels
 // a given recipe produces.
 //
-// Keys always fit in 24 bits. The cache used to be a Map, which made the
-// color match spend most of its time hashing. It is now a paged Float64Array
-// table (NaN = empty) with exactly the same first-write-wins behavior, so the
-// output is byte-identical and the 128 px field plots in a fraction of the time.
+// Keys always fit in 24 bits. Identical colors return 0 before touching the
+// cache, so every cached distance is strictly > 0. Using 0 as the empty
+// sentinel lets a demand-paged zero-initialized Float64Array(1 << 24) avoid
+// eager NaN fills and two-level page indirection while preserving exact IEEE-754
+// float64 values. Falls back to paged allocation if a constrained browser
+// refuses the flat buffer.
 const DIST_PAGE_BITS = 12;
 const DIST_PAGE_SIZE = 1 << DIST_PAGE_BITS;
 const DIST_PAGE_MASK = DIST_PAGE_SIZE - 1;
-let distPages = new Array(1 << (24 - DIST_PAGE_BITS));
+let distFlat = null;
+let distPages = null;
+
+function initColorDistCache() {
+  distFlat = null;
+  distPages = null;
+  try {
+    distFlat = new Float64Array(1 << 24);
+  } catch (e) {
+    distPages = new Array(1 << (24 - DIST_PAGE_BITS)).fill(null);
+  }
+}
 
 function distPage(key) {
-  let page = distPages[key >>> DIST_PAGE_BITS];
-  if (page === undefined) {
-    page = new Float64Array(DIST_PAGE_SIZE).fill(NaN);
-    distPages[key >>> DIST_PAGE_BITS] = page;
+  const idx = key >>> DIST_PAGE_BITS;
+  let page = distPages[idx];
+  if (page === null) {
+    page = new Float64Array(DIST_PAGE_SIZE);
+    distPages[idx] = page;
   }
   return page;
 }
@@ -117,10 +174,20 @@ function colorDistSq(a, b) {
     return 0;
   }
   const key = encodeColor(a) | encodeColor(b);
+  if (distFlat !== null) {
+    const cached = distFlat[key];
+    if (cached !== 0) return cached;
+    const dr = a[0] - b[0];
+    const dg = a[1] - b[1];
+    const db = a[2] - b[2];
+    const dist = dr * dr + dg * dg + db * db;
+    distFlat[key] = dist;
+    return dist;
+  }
   const page = distPage(key);
   const slot = key & DIST_PAGE_MASK;
   const cached = page[slot];
-  if (cached === cached) return cached; // not NaN: already set
+  if (cached !== 0) return cached;
   const dr = a[0] - b[0];
   const dg = a[1] - b[1];
   const db = a[2] - b[2];
@@ -129,27 +196,87 @@ function colorDistSq(a, b) {
   return dist;
 }
 
-// Index of the closest color in the whole list, scanning in order and keeping
-// the first strict minimum. Same result as calling colorDistSq for every j,
-// with the cache lookup inlined because this loop is the hot path.
-function closestColorExhaustive(colorList, avg) {
-  const a0 = avg[0], a1 = avg[1], a2 = avg[2];
+// Packed version of colorDistSq for Int32Array palette entries.
+function colorDistSqPacked(enc, a0, a1, a2, encAvg, avgIsInt) {
+  if (avgIsInt && enc === encAvg) return 0;
+  const key = enc | encAvg;
+  if (distFlat !== null) {
+    const cached = distFlat[key];
+    if (cached !== 0) return cached;
+    const dr = (enc >>> 16) - a0;
+    const dg = ((enc >>> 8) & 255) - a1;
+    const db = (enc & 255) - a2;
+    const dist = dr * dr + dg * dg + db * db;
+    distFlat[key] = dist;
+    return dist;
+  }
+  const page = distPage(key);
+  const slot = key & DIST_PAGE_MASK;
+  const cached = page[slot];
+  if (cached !== 0) return cached;
+  const dr = (enc >>> 16) - a0;
+  const dg = ((enc >>> 8) & 255) - a1;
+  const db = (enc & 255) - a2;
+  const dist = dr * dr + dg * dg + db * db;
+  page[slot] = dist;
+  return dist;
+}
+
+// Index of the closest color in the packed Int32Array list, scanning in order
+// and keeping the first strict minimum. Exact same cache side effects and
+// float64 comparisons as the original closestColorExhaustive.
+function closestColorExhaustivePacked(colorPacked, n, a0, a1, a2) {
   const encAvg = (a0 << 16) | (a1 << 8) | a2;
+  const avgIsInt = (a0 === (a0 | 0) && a1 === (a1 | 0) && a2 === (a2 | 0));
   let bestIdx = 0, bestDist = Infinity;
-  for (let j = 0, n = colorList.length; j < n; j++) {
-    const c = colorList[j];
-    const c0 = c[0], c1 = c[1], c2 = c[2];
+  const flat = distFlat;
+  if (flat !== null) {
+    if (avgIsInt) {
+      for (let j = 0; j < n; j++) {
+        const enc = colorPacked[j];
+        let dist;
+        if (enc === encAvg) {
+          dist = 0;
+        } else {
+          const key = enc | encAvg;
+          dist = flat[key];
+          if (dist === 0) {
+            const dr = (enc >>> 16) - a0, dg = ((enc >>> 8) & 255) - a1, db = (enc & 255) - a2;
+            dist = dr * dr + dg * dg + db * db;
+            flat[key] = dist;
+          }
+        }
+        if (dist < bestDist) { bestDist = dist; bestIdx = j; }
+      }
+    } else {
+      for (let j = 0; j < n; j++) {
+        const enc = colorPacked[j];
+        const key = enc | encAvg;
+        let dist = flat[key];
+        if (dist === 0) {
+          const dr = (enc >>> 16) - a0, dg = ((enc >>> 8) & 255) - a1, db = (enc & 255) - a2;
+          dist = dr * dr + dg * dg + db * db;
+          flat[key] = dist;
+        }
+        if (dist < bestDist) { bestDist = dist; bestIdx = j; }
+      }
+    }
+    return bestIdx;
+  }
+  const pages = distPages;
+  for (let j = 0; j < n; j++) {
+    const enc = colorPacked[j];
     let dist;
-    if (c0 === a0 && c1 === a1 && c2 === a2) {
+    if (avgIsInt && enc === encAvg) {
       dist = 0;
     } else {
-      const key = ((c0 << 16) | (c1 << 8) | c2) | encAvg;
-      let page = distPages[key >>> DIST_PAGE_BITS];
-      if (page === undefined) page = distPage(key);
+      const key = enc | encAvg;
+      let page = pages[key >>> DIST_PAGE_BITS];
+      if (page === null) page = distPage(key);
       const slot = key & DIST_PAGE_MASK;
       dist = page[slot];
-      if (dist !== dist) {
-        const dr = c0 - a0, dg = c1 - a1, db = c2 - a2;
+      if (dist === 0) {
+        const dr = (enc >>> 16) - a0, dg = ((enc >>> 8) & 255) - a1, db = (enc & 255) - a2;
         dist = dr * dr + dg * dg + db * db;
         page[slot] = dist;
       }
@@ -159,22 +286,24 @@ function closestColorExhaustive(colorList, avg) {
   return bestIdx;
 }
 
-// Clear the distance cache between images
+// Release the distance cache between images so idle workers hold 0 MB
 function clearColorDistCache() {
-  distPages = new Array(1 << (24 - DIST_PAGE_BITS));
+  distFlat = null;
+  distPages = null;
 }
 
 // ─── Improved color sampling ───
 // Uses a seeded sampler to avoid bias from Math.random().
-function pickClosestColorFromSample(palette, target, rand, sampleSize = 100) {
+function pickClosestColorFromSamplePacked(colorPacked, n, a0, a1, a2, rand, sampleSize = 100) {
   let bestIdx = 0, bestDist = Infinity;
-  const n = palette.length;
   if (n === 0) return -1;
+  const encAvg = (a0 << 16) | (a1 << 8) | a2;
+  const avgIsInt = (a0 === (a0 | 0) && a1 === (a1 | 0) && a2 === (a2 | 0));
   const size = Math.min(sampleSize, n);
   // Deterministic seeded sampling without replacement for small palettes
   if (n <= sampleSize * 2) {
     for (let j = 0; j < n; j++) {
-      const dist = colorDistSq(palette[j], target);
+      const dist = colorDistSqPacked(colorPacked[j], a0, a1, a2, encAvg, avgIsInt);
       if (dist < bestDist) {
         bestDist = dist;
         bestIdx = j;
@@ -184,7 +313,7 @@ function pickClosestColorFromSample(palette, target, rand, sampleSize = 100) {
   }
   for (let s = 0; s < size; s++) {
     const j = Math.floor(rand() * n);
-    const dist = colorDistSq(palette[j], target);
+    const dist = colorDistSqPacked(colorPacked[j], a0, a1, a2, encAvg, avgIsInt);
     if (dist < bestDist) {
       bestDist = dist;
       bestIdx = j;
@@ -215,6 +344,16 @@ function rgbToHsv(r, g, b) {
   return [h, s, v];
 }
 
+function sortByPrecomputedKeys(colorList, keys) {
+  const n = colorList.length;
+  const indices = new Array(n);
+  for (let i = 0; i < n; i++) indices[i] = i;
+  indices.sort((a, b) => keys[a] - keys[b]);
+  const sorted = new Array(n);
+  for (let i = 0; i < n; i++) sorted[i] = colorList[indices[i]];
+  for (let i = 0; i < n; i++) colorList[i] = sorted[i];
+}
+
 function applyColorProgression(colorList, colorProgression, seed) {
   if (!Array.isArray(colorList) || colorList.length === 0) return;
   switch (colorProgression) {
@@ -228,12 +367,29 @@ function applyColorProgression(colorList, colorProgression, seed) {
       colorList.sort((a, b) => colorDistSq(a, baseColor) - colorDistSq(b, baseColor));
       return;
     }
-    case 'saturation':
-      colorList.sort((a, b) => rgbToHsv(a[0], a[1], a[2])[1] - rgbToHsv(b[0], b[1], b[2])[1]);
+    case 'saturation': {
+      const n = colorList.length;
+      const keys = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const c = colorList[i];
+        const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255;
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        keys[i] = max === 0 ? 0 : (max - min) / max;
+      }
+      sortByPrecomputedKeys(colorList, keys);
       return;
-    case 'brightness':
-      colorList.sort((a, b) => rgbToHsv(a[0], a[1], a[2])[2] - rgbToHsv(b[0], b[1], b[2])[2]);
+    }
+    case 'brightness': {
+      const n = colorList.length;
+      const keys = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        const c = colorList[i];
+        keys[i] = Math.max(c[0] / 255, c[1] / 255, c[2] / 255);
+      }
+      sortByPrecomputedKeys(colorList, keys);
       return;
+    }
     default:
       seededShuffle(colorList, seed);
   }
@@ -245,44 +401,64 @@ function simpleHash(x, y, seed) {
   return ((h ^ (h >> 16)) >>> 0) / 4294967295;
 }
 
-// ─── Improved Radial Symmetry ───
+// ─── Improved Radial Symmetry (Zero-Allocation Scratch Buffers) ───
 // Avoids center artifacts by using integer center and clamping,
 // plus deduplication of coordinates.
-function getSymmetryCoords(x, y, width, height, symmetryMode) {
-  if (symmetryMode === 'none') return [[x, y]];
+const symX = new Int32Array(8);
+const symY = new Int32Array(8);
+const symKeys = new Int32Array(8);
+const TWO_PI_OVER_8 = (2 * Math.PI) / 8;
+
+function fillSymmetryCoords(x, y, width, height, symmetryMode) {
+  if (symmetryMode === 'none') {
+    symX[0] = x; symY[0] = y;
+    return 1;
+  }
   if (symmetryMode === 'bilateral') {
-    const mx = width - 1 - x;
-    return [[x, y], [mx, y]];
+    symX[0] = x; symY[0] = y;
+    symX[1] = width - 1 - x; symY[1] = y;
+    return 2;
   }
   if (symmetryMode === 'quadrantal') {
     const mx = width - 1 - x, my = height - 1 - y;
-    return [[x, y], [mx, y], [x, my], [mx, my]];
+    symX[0] = x; symY[0] = y;
+    symX[1] = mx; symY[1] = y;
+    symX[2] = x; symY[2] = my;
+    symX[3] = mx; symY[3] = my;
+    return 4;
   }
   if (symmetryMode === 'radial') {
     const cx = (width / 2) | 0, cy = (height / 2) | 0;
     const dx = x - cx, dy = y - cy;
     const r = Math.hypot(dx, dy);
-    // Handle exact center gracefully
-    if (r < 0.5) return [[x, y]];
+    if (r < 0.5) {
+      symX[0] = x; symY[0] = y;
+      return 1;
+    }
     const theta = Math.atan2(dy, dx);
-    const n = 8; // 8-fold radial
-    const coords = [];
-    const seen = new Set();
-    for (let i = 0; i < n; i++) {
-      const angle = theta + (2 * Math.PI * i) / n;
+    let count = 0;
+    for (let i = 0; i < 8; i++) {
+      const angle = theta + TWO_PI_OVER_8 * i;
       const rx = Math.round(cx + r * Math.cos(angle));
       const ry = Math.round(cy + r * Math.sin(angle));
       if (rx >= 0 && rx < width && ry >= 0 && ry < height) {
         const key = (ry << 16) | rx;
-        if (!seen.has(key)) {
-          seen.add(key);
-          coords.push([rx, ry]);
+        let dup = false;
+        for (let k = 0; k < count; k++) {
+          if (symKeys[k] === key) { dup = true; break; }
+        }
+        if (!dup) {
+          symKeys[count] = key;
+          symX[count] = rx;
+          symY[count] = ry;
+          count++;
         }
       }
     }
-    return coords;
+    return count;
   }
-  return [[x, y]];
+  symX[0] = x; symY[0] = y;
+  return 1;
 }
 
 // ─── Memory check ───
@@ -389,19 +565,29 @@ function generateRandomWalkOrder(width, height, seed) {
   order[0] = idx;
   visited[idx] = 1;
 
-  const dirs = [[1,0],[0,1],[-1,0],[0,-1]];
+  const dirX = [1, 0, -1, 0];
+  const dirY = [0, 1, 0, -1];
+  const candX = new Int32Array(4);
+  const candY = new Int32Array(4);
+  const candI = new Int32Array(4);
+  const weights = new Int32Array(4);
+  let scanCursor = 0;
+
   for (let step = 1; step < total; step++) {
-    // Gather unvisited neighbors
-    const candidates = [];
-    for (const [dx, dy] of dirs) {
-      const nx = cx + dx, ny = cy + dy;
+    let candCount = 0;
+    for (let d = 0; d < 4; d++) {
+      const nx = cx + dirX[d], ny = cy + dirY[d];
       if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
         const ni = ny * width + nx;
-        if (!visited[ni]) candidates.push([nx, ny, ni]);
+        if (!visited[ni]) {
+          candX[candCount] = nx;
+          candY[candCount] = ny;
+          candI[candCount] = ni;
+          candCount++;
+        }
       }
     }
-    if (candidates.length === 0) {
-      // Jump to a random unvisited cell (keeps walk constrained but connected overall)
+    if (candCount === 0) {
       let attempts = 0;
       while (attempts < 100) {
         const rx = Math.floor(rand() * width);
@@ -414,39 +600,38 @@ function generateRandomWalkOrder(width, height, seed) {
         attempts++;
       }
       if (attempts >= 100) {
-        // Fallback: scan for any unvisited
-        let found = false;
-        for (let i = 0; i < total && !found; i++) {
-          if (!visited[i]) {
-            cx = i % width; cy = (i / width) | 0; idx = i;
-            found = true;
-          }
-        }
-        if (!found) break; // All visited
+        while (scanCursor < total && visited[scanCursor]) scanCursor++;
+        if (scanCursor >= total) break;
+        cx = scanCursor % width;
+        cy = (scanCursor / width) | 0;
+        idx = scanCursor;
       }
     } else {
-      // Weighted random pick: prefer cells with fewer unvisited neighbors (DLA-like constraint)
-      const weights = candidates.map(([nx, ny, ni]) => {
+      let totalWeight = 0;
+      for (let c = 0; c < candCount; c++) {
+        const nx = candX[c], ny = candY[c];
         let free = 0;
-        for (const [dx2, dy2] of dirs) {
-          const nx2 = nx + dx2, ny2 = ny + dy2;
-          if (nx2 >= 0 && nx2 < width && ny2 >= 0 && ny2 < height && !visited[ny2 * width + nx2]) free++;
-        }
-        return 1 + free; // Higher weight for more open cells (encourages exploration)
-      });
-      const totalWeight = weights.reduce((a, b) => a + b, 0);
+        if (nx + 1 < width && !visited[ny * width + nx + 1]) free++;
+        if (ny + 1 < height && !visited[(ny + 1) * width + nx]) free++;
+        if (nx - 1 >= 0 && !visited[ny * width + nx - 1]) free++;
+        if (ny - 1 >= 0 && !visited[(ny - 1) * width + nx]) free++;
+        const w = 1 + free;
+        weights[c] = w;
+        totalWeight += w;
+      }
       let pick = rand() * totalWeight;
       let chosen = 0;
-      for (let i = 0; i < weights.length; i++) {
+      for (let i = 0; i < candCount; i++) {
         pick -= weights[i];
         if (pick <= 0) { chosen = i; break; }
       }
-      [cx, cy, idx] = candidates[chosen];
+      cx = candX[chosen];
+      cy = candY[chosen];
+      idx = candI[chosen];
     }
     order[step] = idx;
     visited[idx] = 1;
   }
-  // Invert: for each cell index, store its step number (for sorting colors)
   const stepMap = new Uint32Array(total);
   for (let i = 0; i < total; i++) {
     stepMap[order[i]] = i;
@@ -559,9 +744,11 @@ function applyAntiAliasing(buffer, width, height, strength = 0.3) {
       }
       if (count === 0) continue;
       const avgR = sumR / count, avgG = sumG / count, avgB = sumB / count;
-      const dist = Math.sqrt((r - avgR) ** 2 + (g - avgG) ** 2 + (b - avgB) ** 2);
+      const dr = r - avgR, dg = g - avgG, db = b - avgB;
+      const distSq = dr * dr + dg * dg + db * db;
       // Only blend strong edges
-      if (dist > 40) {
+      if (distSq > 1600) {
+        const dist = Math.sqrt(distSq);
         const blend = strength * Math.min(1, dist / 200);
         out[i] = Math.round(r + (avgR - r) * blend);
         out[i + 1] = Math.round(g + (avgG - g) * blend);
@@ -665,25 +852,178 @@ function blendTracePixel(buffer, idx, col, a) {
 }
 
 // Rasterize one anti-aliased thick segment (round caps via distance-to-segment).
+// Fast paths for horizontal/vertical segments (Hilbert, Peano, Spiral, RandomWalk)
+// and opaque interior fills (cov >= 1) while preserving exact pixel values.
 function drawTraceSegment(buffer, W, H, x0, y0, x1, y1, half, col) {
   const minX = Math.max(0, Math.floor(Math.min(x0, x1) - half - 1));
   const maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1) + half + 1));
   const minY = Math.max(0, Math.floor(Math.min(y0, y1) - half - 1));
   const maxY = Math.min(H - 1, Math.ceil(Math.max(y0, y1) + half + 1));
   const dx = x1 - x0, dy = y1 - y0;
+  const c0 = col[0], c1 = col[1], c2 = col[2];
+  const halfSq = half * half;
+
+  if (dy === 0) {
+    const lx = x0 < x1 ? x0 : x1;
+    const rx = x0 < x1 ? x1 : x0;
+    const innerStart = Math.max(minX, Math.ceil(lx));
+    const innerEnd = Math.min(maxX, Math.floor(rx));
+    for (let y = minY; y <= maxY; y++) {
+      const ay = y - y0;
+      const ay2 = ay * ay;
+      if (ay2 >= halfSq) continue;
+      const rowBase = y * W;
+      // Left cap (x < innerStart)
+      const leftCapEnd = Math.min(maxX, innerStart - 1);
+      for (let x = minX; x <= leftCapEnd; x++) {
+        const ex = x - lx;
+        const d2 = ex * ex + ay2;
+        if (d2 >= halfSq) continue;
+        const cov = half - Math.sqrt(d2);
+        if (cov <= 0) continue;
+        const pi = (rowBase + x) << 2;
+        if (cov >= 1) {
+          buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+        } else {
+          const ia = 1 - cov;
+          buffer[pi]     = c0 * cov + buffer[pi]     * ia;
+          buffer[pi + 1] = c1 * cov + buffer[pi + 1] * ia;
+          buffer[pi + 2] = c2 * cov + buffer[pi + 2] * ia;
+          const na = (255 * cov) | 0;
+          if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+        }
+      }
+      // Interior span (constant coverage across entire span)
+      if (innerStart <= innerEnd) {
+        const cov = half - (ay < 0 ? -ay : ay);
+        if (cov > 0) {
+          if (cov >= 1) {
+            for (let x = innerStart; x <= innerEnd; x++) {
+              const pi = (rowBase + x) << 2;
+              buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+            }
+          } else {
+            const ia = 1 - cov;
+            const c0a = c0 * cov, c1a = c1 * cov, c2a = c2 * cov;
+            const na = (255 * cov) | 0;
+            for (let x = innerStart; x <= innerEnd; x++) {
+              const pi = (rowBase + x) << 2;
+              buffer[pi]     = c0a + buffer[pi]     * ia;
+              buffer[pi + 1] = c1a + buffer[pi + 1] * ia;
+              buffer[pi + 2] = c2a + buffer[pi + 2] * ia;
+              if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+            }
+          }
+        }
+      }
+      // Right cap (x > innerEnd)
+      const rightCapStart = Math.max(minX, innerEnd + 1);
+      for (let x = rightCapStart; x <= maxX; x++) {
+        const ex = x - rx;
+        const d2 = ex * ex + ay2;
+        if (d2 >= halfSq) continue;
+        const cov = half - Math.sqrt(d2);
+        if (cov <= 0) continue;
+        const pi = (rowBase + x) << 2;
+        if (cov >= 1) {
+          buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+        } else {
+          const ia = 1 - cov;
+          buffer[pi]     = c0 * cov + buffer[pi]     * ia;
+          buffer[pi + 1] = c1 * cov + buffer[pi + 1] * ia;
+          buffer[pi + 2] = c2 * cov + buffer[pi + 2] * ia;
+          const na = (255 * cov) | 0;
+          if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+        }
+      }
+    }
+    return;
+  }
+
+  if (dx === 0) {
+    const ty = y0 < y1 ? y0 : y1;
+    const by = y0 < y1 ? y1 : y0;
+    const innerTop = Math.max(minY, Math.ceil(ty));
+    const innerBot = Math.min(maxY, Math.floor(by));
+    // Pre-clamp horizontal bounds to half
+    for (let y = minY; y <= maxY; y++) {
+      const rowBase = y * W;
+      const inInterior = y >= innerTop && y <= innerBot;
+      if (inInterior) {
+        for (let x = minX; x <= maxX; x++) {
+          const ax = x - x0;
+          const cov = half - (ax < 0 ? -ax : ax);
+          if (cov <= 0) continue;
+          const pi = (rowBase + x) << 2;
+          if (cov >= 1) {
+            buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+          } else {
+            const ia = 1 - cov;
+            buffer[pi]     = c0 * cov + buffer[pi]     * ia;
+            buffer[pi + 1] = c1 * cov + buffer[pi + 1] * ia;
+            buffer[pi + 2] = c2 * cov + buffer[pi + 2] * ia;
+            const na = (255 * cov) | 0;
+            if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+          }
+        }
+      } else {
+        const ey = y < ty ? y - ty : y - by;
+        const ey2 = ey * ey;
+        if (ey2 >= halfSq) continue;
+        for (let x = minX; x <= maxX; x++) {
+          const ax = x - x0;
+          const d2 = ax * ax + ey2;
+          if (d2 >= halfSq) continue;
+          const cov = half - Math.sqrt(d2);
+          if (cov <= 0) continue;
+          const pi = (rowBase + x) << 2;
+          if (cov >= 1) {
+            buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+          } else {
+            const ia = 1 - cov;
+            buffer[pi]     = c0 * cov + buffer[pi]     * ia;
+            buffer[pi + 1] = c1 * cov + buffer[pi + 1] * ia;
+            buffer[pi + 2] = c2 * cov + buffer[pi + 2] * ia;
+            const na = (255 * cov) | 0;
+            if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+          }
+        }
+      }
+    }
+    return;
+  }
+
   const len2 = dx * dx + dy * dy || 1;
+  const invLen2 = 1 / len2;
   for (let y = minY; y <= maxY; y++) {
+    const rowBase = y * W;
+    const dy0 = y - y0;
+    const dy0Dot = dy0 * dy;
     for (let x = minX; x <= maxX; x++) {
-      let t = ((x - x0) * dx + (y - y0) * dy) / len2;
+      let t = ((x - x0) * dx + dy0Dot) * invLen2;
       if (t < 0) t = 0; else if (t > 1) t = 1;
-      const px = x0 + t * dx, py = y0 + t * dy;
-      const d = Math.hypot(x - px, y - py);
-      const cov = half - d;
+      const ex = x - (x0 + t * dx);
+      const ey = y - (y0 + t * dy);
+      const d2 = ex * ex + ey * ey;
+      if (d2 >= halfSq) continue;
+      const cov = half - Math.sqrt(d2);
       if (cov <= 0) continue;
-      blendTracePixel(buffer, y * W + x, col, cov >= 1 ? 1 : cov);
+      const pi = (rowBase + x) << 2;
+      if (cov >= 1) {
+        buffer[pi] = c0; buffer[pi + 1] = c1; buffer[pi + 2] = c2; buffer[pi + 3] = 255;
+      } else {
+        const ia = 1 - cov;
+        buffer[pi]     = c0 * cov + buffer[pi]     * ia;
+        buffer[pi + 1] = c1 * cov + buffer[pi + 1] * ia;
+        buffer[pi + 2] = c2 * cov + buffer[pi + 2] * ia;
+        const na = (255 * cov) | 0;
+        if (na > buffer[pi + 3]) buffer[pi + 3] = na;
+      }
     }
   }
 }
+
+const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 
 // Render the full trace into a transparent RGBA buffer. With opts.geometry set,
 // also return every drawn segment (pixel coordinates) and its color, so the PDF
@@ -693,7 +1033,7 @@ function renderTrace(buffer, W, H, opts) {
   const { curveType, seed, gradientMap, traceStroke, traceDensity } = opts;
   const segments = opts.geometry ? [] : null;
   const colors = opts.geometry ? [] : null;
-  if (buffer) buffer.fill(0); // transparent background
+  if (buffer && !opts.freshZeroBuffer) buffer.fill(0); // transparent background
   const G = snapTraceGrid(curveType, traceDensity && traceDensity > 0 ? traceDensity : 32);
   const seq = buildTraceSequence(curveType, G, seed || 1);
   const pad = Math.round(Math.min(W, H) * 0.06);
@@ -793,6 +1133,7 @@ self.onmessage = function (e) {
     }
 
     isPaused = false;
+    resumeProcessing = null;
     totalPixels = width * height;
     filledPixels = 0;
     lastProgressUpdate = Date.now();
@@ -821,16 +1162,11 @@ self.onmessage = function (e) {
     const processingSize = patternComplexity >= 4096 ? patternComplexity : Math.min(4096, patternComplexity * 2);
     const buffer = new Uint8ClampedArray(outputWidth * outputHeight * 4);
 
-    // Initialize buffer
-    const alpha = transparent ? 0 : 255;
-    for (let i = 0; i < buffer.length; i += 4) {
-      buffer[i] = 0; buffer[i + 1] = 0; buffer[i + 2] = 0; buffer[i + 3] = alpha;
-    }
-
     // ─── Trace (line) mode: stroke the curve and return; bypass the fill engine ───
+    // Freshly allocated Uint8ClampedArray is already zero-filled (transparent).
     if (renderMode === 'trace') {
       const geometry = renderTrace(buffer, outputWidth, outputHeight, {
-        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: traceGeometry
+        curveType, seed, gradientMap, traceStroke, traceDensity, geometry: traceGeometry, freshZeroBuffer: true
       });
       self.postMessage({ progress: 100 });
       const traceMeta = {
@@ -845,6 +1181,15 @@ self.onmessage = function (e) {
         self.postMessage({ buffer: copy.buffer, metadata: traceMeta, geometry }, [copy.buffer]);
       }
       return;
+    }
+
+    // Initialize buffer alpha (fresh buffer is already 0 when transparent)
+    if (!transparent) {
+      if (IS_LITTLE_ENDIAN) {
+        new Uint32Array(buffer.buffer).fill(0xFF000000);
+      } else {
+        for (let i = 3; i < buffer.length; i += 4) buffer[i] = 255;
+      }
     }
 
     let actualPatternComplexity = patternComplexity;
@@ -903,44 +1248,65 @@ self.onmessage = function (e) {
     const colorSteps = allRGBMode ? 256 : (isExport ? Math.min(steps, 24) : steps);
 
     // ─── Curve-based Color Ordering ───
+    let colorPacked = null;
+    let colorLen = 0;
     if (!allRGBMode) {
+      initColorDistCache();
+      const cn = colorList.length;
       if (curveType === 'hilbert') {
         const order = Math.ceil(Math.log2(colorSteps));
-        colorList.sort((a, b) => {
-          const ax = Math.floor(a[0] / 256 * (1 << order));
-          const ay = Math.floor(a[1] / 256 * (1 << order));
-          const bx = Math.floor(b[0] / 256 * (1 << order));
-          const by = Math.floor(b[1] / 256 * (1 << order));
-          return xyToHilbert(ax, ay, order) - xyToHilbert(bx, by, order);
-        });
+        const scale = 1 << order;
+        const keys = new Uint32Array(cn);
+        for (let i = 0; i < cn; i++) {
+          const c = colorList[i];
+          keys[i] = xyToHilbert(Math.floor(c[0] / 256 * scale), Math.floor(c[1] / 256 * scale), order);
+        }
+        sortByPrecomputedKeys(colorList, keys);
       } else if (curveType === 'morton') {
-        colorList.sort((a, b) => {
-          return mortonEncode(a[0], a[1]) - mortonEncode(b[0], b[1]);
-        });
+        const keys = new Uint32Array(cn);
+        for (let i = 0; i < cn; i++) {
+          const c = colorList[i];
+          keys[i] = mortonEncode(c[0], c[1]);
+        }
+        sortByPrecomputedKeys(colorList, keys);
       } else if (curveType === 'peano') {
         const order = Math.max(1, Math.ceil(Math.log(colorSteps) / Math.log(3)));
-        colorList.sort((a, b) => {
-          const ax = Math.floor(a[0] / 256 * Math.pow(3, order));
-          const ay = Math.floor(a[1] / 256 * Math.pow(3, order));
-          const bx = Math.floor(b[0] / 256 * Math.pow(3, order));
-          const by = Math.floor(b[1] / 256 * Math.pow(3, order));
-          return xyToPeano(ax, ay, order) - xyToPeano(bx, by, order);
-        });
+        const scale = Math.pow(3, order);
+        const keys = new Float64Array(cn);
+        for (let i = 0; i < cn; i++) {
+          const c = colorList[i];
+          keys[i] = xyToPeano(Math.floor(c[0] / 256 * scale), Math.floor(c[1] / 256 * scale), order);
+        }
+        sortByPrecomputedKeys(colorList, keys);
       } else if (curveType === 'spiral') {
-        colorList.sort((a, b) => {
-          return xyToSpiral(a[0], a[1], 256, 256) - xyToSpiral(b[0], b[1], 256, 256);
-        });
+        const keys = new Float64Array(cn);
+        for (let i = 0; i < cn; i++) {
+          const c = colorList[i];
+          keys[i] = xyToSpiral(c[0], c[1], 256, 256);
+        }
+        sortByPrecomputedKeys(colorList, keys);
       } else if (curveType === 'randomwalk') {
         // Precompute walk order for a 256x256 grid, then map colors to it
         const walkOrder = generateRandomWalkOrder(256, 256, seed);
-        colorList.sort((a, b) => {
-          const ia = (Math.floor(a[1]) % 256) * 256 + (Math.floor(a[0]) % 256);
-          const ib = (Math.floor(b[1]) % 256) * 256 + (Math.floor(b[0]) % 256);
-          return walkOrder[ia] - walkOrder[ib];
-        });
+        const keys = new Uint32Array(cn);
+        for (let i = 0; i < cn; i++) {
+          const c = colorList[i];
+          keys[i] = walkOrder[(Math.floor(c[1]) % 256) * 256 + (Math.floor(c[0]) % 256)];
+        }
+        sortByPrecomputedKeys(colorList, keys);
       }
 
       applyColorProgression(colorList, colorProgression, seed);
+
+      // Pack [r, g, b] arrays into a contiguous Int32Array for cache-friendly
+      // matching and memmove-speed deletion (copyWithin).
+      colorLen = colorList.length;
+      colorPacked = new Int32Array(colorLen);
+      for (let i = 0; i < colorLen; i++) {
+        const c = colorList[i];
+        colorPacked[i] = (c[0] << 16) | (c[1] << 8) | c[2];
+      }
+      colorList = null;
     }
 
     const filled = new Uint8Array(width * height);
@@ -1030,17 +1396,17 @@ self.onmessage = function (e) {
 
     // Seed initialization
     if (seedShape === 'point') {
-      pq.push([(width / 2) | 0, (height / 2) | 0], 0);
+      pq.pushXY((width / 2) | 0, (height / 2) | 0, 0);
     } else if (seedShape === 'dual') {
       const cx = (width / 2) | 0, cy = (height / 2) | 0;
       const offset = Math.max(2, Math.floor(Math.min(width, height) / 100));
-      pq.push([cx - offset, cy], 0);
-      pq.push([cx + offset, cy], 0);
-      pq.push([cx, cy], 0);
+      pq.pushXY(cx - offset, cy, 0);
+      pq.pushXY(cx + offset, cy, 0);
+      pq.pushXY(cx, cy, 0);
     } else if (seedShape === 'circle') {
       const cx = (width / 2) | 0, cy = (height / 2) | 0;
       const r = Math.min(width, height) / 4;
-      pq.push([cx, cy], 0);
+      pq.pushXY(cx, cy, 0);
       const numRings = 10;
       for (let ring = 1; ring <= numRings; ring++) {
         const ringRadius = (r * ring) / numRings;
@@ -1050,16 +1416,24 @@ self.onmessage = function (e) {
           const angle = (2 * Math.PI * i) / pointsInRing;
           const x = Math.round(cx + ringRadius * Math.cos(angle));
           const y = Math.round(cy + ringRadius * Math.sin(angle));
-          if (x >= 0 && x < width && y >= 0 && y < height) pq.push([x, y], 0);
+          if (x >= 0 && x < width && y >= 0 && y < height) pq.pushXY(x, y, 0);
         }
       }
     } else if (seedShape === 'line') {
       const cy = (height / 2) | 0;
       const step = Math.max(1, Math.floor(width / 100));
-      for (let x = 0; x < width; x += step) pq.push([x, cy], 0);
+      for (let x = 0; x < width; x += step) pq.pushXY(x, cy, 0);
     }
 
     const neighbors = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    const neighborDx = [1, -1, 0, 0];
+    const neighborDy = [0, 0, 1, -1];
+    const activePalette = gradientMap !== 'none' ? GRADIENT_PALETTES[gradientMap] || null : null;
+    const useExhaustive = totalPixels <= 262144;
+    const halfW = width / 2;
+    const halfH = height / 2;
+    const branchProbability = 0.5 + branchingFactor * 0.5;
+    const ringSpacing = width / 10;
     const maxIterationsPerBatch = isExport ? 2000 : 10000;
     // On-screen plots send a live frame about eight times a second so the field
     // visibly grows; exports only report progress. Neither changes the pixels.
@@ -1104,7 +1478,7 @@ self.onmessage = function (e) {
 
       while (
         (growthMode === 'fractal' ? fractalQueue.length > 0 : pq.length > 0) &&
-        colorList.length > 0 &&
+        colorLen > 0 &&
         iterations < maxIterationsPerBatch &&
         !isPaused
       ) {
@@ -1140,11 +1514,11 @@ self.onmessage = function (e) {
           for (const [px, py] of perimeter) {
             if (px < 0 || px >= width || py < 0 || py >= height) continue;
             const pi = py * width + px;
-            if (filled[pi] || colorList.length === 0) continue;
-            let color = colorList.pop();
-            let r = color[0], g = color[1], b = color[2];
-            if (gradientMap !== 'none' && GRADIENT_PALETTES[gradientMap]) {
-              [r, g, b] = applyGradientMap(r, g, b, GRADIENT_PALETTES[gradientMap]);
+            if (filled[pi] || colorLen === 0) continue;
+            const packed = colorPacked[--colorLen];
+            let r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
+            if (activePalette) {
+              [r, g, b] = applyGradientMap(r, g, b, activePalette);
             }
             if (dithering) {
               [r, g, b] = applyDithering(r, g, b, px, py, 1.0);
@@ -1179,7 +1553,7 @@ self.onmessage = function (e) {
         // ─── Organic Growth Mode (DLA-inspired) ───
         if (growthMode === 'organic') {
           let anyStuck = false;
-          for (let p = 0; p < organicParticles.length && colorList.length > 0; p++) {
+          for (let p = 0; p < organicParticles.length && colorLen > 0; p++) {
             const part = organicParticles[p];
             if (!part.active) continue;
 
@@ -1207,13 +1581,13 @@ self.onmessage = function (e) {
                   if (!filled[si]) stickDirs.push([sx, sy]);
                 }
               }
-              if (stickDirs.length > 0 && colorList.length > 0) {
+              if (stickDirs.length > 0 && colorLen > 0) {
                 const [sx, sy] = stickDirs[Math.floor(mainRand() * stickDirs.length)];
                 const si = sy * width + sx;
-                let color = colorList.pop();
-                let r = color[0], g = color[1], b = color[2];
-                if (gradientMap !== 'none' && GRADIENT_PALETTES[gradientMap]) {
-                  [r, g, b] = applyGradientMap(r, g, b, GRADIENT_PALETTES[gradientMap]);
+                const packed = colorPacked[--colorLen];
+                let r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
+                if (activePalette) {
+                  [r, g, b] = applyGradientMap(r, g, b, activePalette);
                 }
                 if (dithering) {
                   [r, g, b] = applyDithering(r, g, b, sx, sy, 1.0);
@@ -1251,7 +1625,7 @@ self.onmessage = function (e) {
             }
           }
           // Continue next frame if still colors and pixels left
-          if (colorList.length > 0 && filledPixels < totalPixels) {
+          if (colorLen > 0 && filledPixels < totalPixels) {
             // Progress
             const now = Date.now();
             if (now - lastProgressUpdate > progressUpdateInterval) {
@@ -1267,150 +1641,156 @@ self.onmessage = function (e) {
         }
 
         // ─── Standard Priority-Queue Growth (crystal, nebula, rings, flow) ───
-        const [x, y] = pq.pop();
+        pq.popXY();
+        const x = pq.popX, y = pq.popY;
         // Honor every symmetry mode (incl. radial) at all sizes - exports
         // previously dropped radial silently, which broke "what you preview
         // is what you export".
-        const coords = getSymmetryCoords(x, y, width, height, symmetryMode);
+        const coordCount = fillSymmetryCoords(x, y, width, height, symmetryMode);
 
         let pixelsFilled = 0;
-        for (const [mx, my] of coords) {
-          const i = my * width + mx;
+        for (let ci = 0; ci < coordCount; ci++) {
+          const mx = symX[ci], my = symY[ci];
           if (mx < 0 || mx >= width || my < 0 || my >= height) continue;
-          if (filled[i] || colorList.length === 0) continue;
+          const i = my * width + mx;
+          if (filled[i] || colorLen === 0) continue;
 
           // Neighbor averaging for color matching
           // Optimized: loop unrolled for the 4 cardinal directions to avoid loop overhead
           let count = 0, nr = 0, ng = 0, nb = 0;
 
           // Right neighbor
-          let nx = mx + 1, ny = my;
-          if (nx < width) {
-            const ni = ny * width + nx;
+          if (mx + 1 < width) {
+            const ni = i + 1;
             if (filled[ni]) {
-              nr += buffer[ni * 4 + 0];
-              ng += buffer[ni * 4 + 1];
-              nb += buffer[ni * 4 + 2];
+              const b4 = ni << 2;
+              nr += buffer[b4];
+              ng += buffer[b4 + 1];
+              nb += buffer[b4 + 2];
               count++;
             }
           }
 
           // Left neighbor
-          nx = mx - 1;
-          if (nx >= 0) {
-            const ni = ny * width + nx;
+          if (mx > 0) {
+            const ni = i - 1;
             if (filled[ni]) {
-              nr += buffer[ni * 4 + 0];
-              ng += buffer[ni * 4 + 1];
-              nb += buffer[ni * 4 + 2];
+              const b4 = ni << 2;
+              nr += buffer[b4];
+              ng += buffer[b4 + 1];
+              nb += buffer[b4 + 2];
               count++;
             }
           }
 
           // Down neighbor
-          nx = mx; ny = my + 1;
-          if (ny < height) {
-            const ni = ny * width + nx;
+          if (my + 1 < height) {
+            const ni = i + width;
             if (filled[ni]) {
-              nr += buffer[ni * 4 + 0];
-              ng += buffer[ni * 4 + 1];
-              nb += buffer[ni * 4 + 2];
+              const b4 = ni << 2;
+              nr += buffer[b4];
+              ng += buffer[b4 + 1];
+              nb += buffer[b4 + 2];
               count++;
             }
           }
 
           // Up neighbor
-          ny = my - 1;
-          if (ny >= 0) {
-            const ni = ny * width + nx;
+          if (my > 0) {
+            const ni = i - width;
             if (filled[ni]) {
-              nr += buffer[ni * 4 + 0];
-              ng += buffer[ni * 4 + 1];
-              nb += buffer[ni * 4 + 2];
+              const b4 = ni << 2;
+              nr += buffer[b4];
+              ng += buffer[b4 + 1];
+              nb += buffer[b4 + 2];
               count++;
             }
           }
 
-          let color;
-          let r, g, b;
+          let packed;
           if (count === 0) {
-            color = colorList.pop();
-            r = color[0]; g = color[1]; b = color[2];
+            packed = colorPacked[--colorLen];
           } else {
-            const avg = [nr / count, ng / count, nb / count];
-            let bestIdx = 0, bestDist = Infinity;
-            const useExhaustive = totalPixels <= 262144;
-            const searchSize = useExhaustive ? colorList.length : Math.min(colorList.length, colorSampleSize);
+            const a0 = nr / count, a1 = ng / count, a2 = nb / count;
+            let bestIdx;
             if (useExhaustive) {
-              bestIdx = closestColorExhaustive(colorList, avg);
+              bestIdx = closestColorExhaustivePacked(colorPacked, colorLen, a0, a1, a2);
             } else {
-              bestIdx = pickClosestColorFromSample(colorList, avg, mainRand, searchSize);
+              const searchSize = colorLen < colorSampleSize ? colorLen : colorSampleSize;
+              bestIdx = pickClosestColorFromSamplePacked(colorPacked, colorLen, a0, a1, a2, mainRand, searchSize);
             }
-            color = colorList.splice(bestIdx, 1)[0];
-            r = color[0]; g = color[1]; b = color[2];
+            packed = colorPacked[bestIdx];
+            if (bestIdx < colorLen - 1) {
+              colorPacked.copyWithin(bestIdx, bestIdx + 1, colorLen);
+            }
+            colorLen--;
           }
+          let r = (packed >>> 16) & 255, g = (packed >>> 8) & 255, b = packed & 255;
 
           // Apply gradient map
-          if (gradientMap !== 'none' && GRADIENT_PALETTES[gradientMap]) {
-            [r, g, b] = applyGradientMap(r, g, b, GRADIENT_PALETTES[gradientMap]);
+          if (activePalette) {
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            const lastPal = activePalette.length - 1;
+            const idxF = lum * lastPal;
+            const idx0 = idxF <= 0 ? 0 : (idxF >= lastPal ? lastPal : Math.floor(idxF));
+            const idx1 = idx0 < lastPal ? idx0 + 1 : lastPal;
+            const t = idxF - idx0;
+            const c0 = activePalette[idx0];
+            const c1 = activePalette[idx1];
+            r = Math.round(c0[0] + (c1[0] - c0[0]) * t);
+            g = Math.round(c0[1] + (c1[1] - c0[1]) * t);
+            b = Math.round(c0[2] + (c1[2] - c0[2]) * t);
           }
           // Apply dithering
           if (dithering) {
-            [r, g, b] = applyDithering(r, g, b, mx, my, 1.0);
+            const threshold = (BAYER_4X4[my & 3][mx & 3] / 16 - 0.5) * 32;
+            r = Math.max(0, Math.min(255, Math.round(r + threshold)));
+            g = Math.max(0, Math.min(255, Math.round(g + threshold)));
+            b = Math.max(0, Math.min(255, Math.round(b + threshold)));
           }
 
           filled[i] = 1;
           pixelsFilled++;
-          const bufIdx = i * 4;
-          buffer[bufIdx + 0] = r;
+          const bufIdx = i << 2;
+          buffer[bufIdx] = r;
           buffer[bufIdx + 1] = g;
           buffer[bufIdx + 2] = b;
           buffer[bufIdx + 3] = 255;
 
           // Add neighbors with growth-mode-specific priority
-          for (const [dx2, dy2] of neighbors) {
-            const nx = mx + dx2, ny = my + dy2;
+          for (let d = 0; d < 4; d++) {
+            const nx = mx + neighborDx[d], ny = my + neighborDy[d];
             if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
               const ni = ny * width + nx;
               if (!filled[ni]) {
                 const isEdgePixel = nx === 0 || nx === width - 1 || ny === 0 || ny === height - 1;
                 if (branchingFactor < 1 && !isEdgePixel) {
-                  const branchProbability = 0.5 + branchingFactor * 0.5;
                   if (mainRand() > branchProbability) continue;
                 }
 
                 let priority;
-                const dist = Math.hypot(nx - width / 2, ny - height / 2);
-                // Honor distanceRandomness at every size (was hardcoded to 5 on
-                // exports/large previews, so the export didn't match the preview).
-                // The dist/(width/2) term normalizes the magnitude across sizes.
-                const distRand = (mainRand() - 0.5) * distanceRandomness * (dist / (width / 2));
+                const dist = Math.hypot(nx - halfW, ny - halfH);
+                const distRand = (mainRand() - 0.5) * distanceRandomness * (dist / halfW);
 
                 if (growthMode === 'crystal') {
                   priority = dist + (mainRand() - 0.5) * randomness + distRand;
                 } else if (growthMode === 'nebula') {
                   priority = (mainRand() - 0.5) * randomness + dist * 0.2 + distRand;
                 } else if (growthMode === 'rings') {
-                  const ringSpacing = width / 10;
                   priority = Math.abs(Math.sin(dist / ringSpacing * Math.PI)) * 5 + (mainRand() - 0.5) * randomness + distRand;
                 } else if (growthMode === 'flow') {
-                  // Flow field: priority favors moving along the local flow angle
                   const angle = flowAngle(nx, ny, width, height, seed);
                   const flowX = Math.cos(angle);
                   const flowY = Math.sin(angle);
-                  const outward = (nx - width / 2) / (width / 2);
-                  const upward = (ny - height / 2) / (height / 2);
+                  const outward = (nx - halfW) / halfW;
+                  const upward = (ny - halfH) / halfH;
                   const alignment = flowX * outward + flowY * upward;
                   priority = dist - alignment * randomness * 2 + (mainRand() - 0.5) * randomness + distRand;
                 } else {
                   priority = dist + (mainRand() - 0.5) * randomness + distRand;
                 }
-                // Growth rate reshapes the radial gradient relative to the noise:
-                // 1 = unchanged (default); higher flattens it so growth expands
-                // outward faster; lower steepens it for tighter, slower growth.
-                // (Identity at growthRate === 1, so default output is unchanged.)
                 priority -= (growthRate - 1) * dist;
-                pq.push([nx, ny], priority);
+                pq.pushXY(nx, ny, priority);
               }
             }
           }
@@ -1430,7 +1810,7 @@ self.onmessage = function (e) {
               buffer: previewBuffer,
               progress: progressPercent,
               metadata: { width: outputWidth, height: outputHeight, colorSpace, filledPixels, totalPixels }
-            });
+            }, [previewBuffer.buffer]);
           } else {
             self.postMessage({ progress: progressPercent });
           }
@@ -1442,8 +1822,8 @@ self.onmessage = function (e) {
       const stillGrowing = growthMode === 'fractal'
         ? fractalQueue.length > 0
         : growthMode === 'organic'
-          ? filledPixels < totalPixels && colorList.length > 0
-          : pq.length > 0 && colorList.length > 0;
+          ? filledPixels < totalPixels && colorLen > 0
+          : pq.length > 0 && colorLen > 0;
 
       if (stillGrowing && !isPaused) {
         const progressPercent = Math.min(100, Math.floor((filledPixels / totalPixels) * 100));
@@ -1456,6 +1836,7 @@ self.onmessage = function (e) {
         if (antiAliasing) {
           applyAntiAliasing(buffer, width, height, 0.3);
         }
+        clearColorDistCache();
         self.postMessage({ progress: 100 });
         if (!buffer || buffer.length === 0) {
           self.postMessage({ error: "Failed to generate image - buffer is empty" });
@@ -1499,6 +1880,7 @@ self.onmessage = function (e) {
 
   } catch (error) {
     resumeProcessing = null;
+    clearColorDistCache();
     console.error("Worker error:", error);
     self.postMessage({ error: error.message || "Unknown error in worker" });
   }

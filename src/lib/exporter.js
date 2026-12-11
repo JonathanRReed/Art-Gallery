@@ -135,7 +135,9 @@ export async function buildArtwork(piece, workerMessage, { geometryOnly = false,
   }
   if (buffer.length !== width * width * 4) throw new Error('The plotted piece is incomplete. Plot it again, then export.');
   const { factor, size } = fieldExportScale(width, EXPORT_SIZE);
-  return { pixels: upscaleNearest(buffer, width, factor), size, transparent: false };
+  // Keep the small plotted buffer and scale via nearest-neighbor drawImage on
+  // the export canvas to avoid a 67 MB main-thread upscale allocation.
+  return { pixels: null, srcPixels: buffer, srcSize: width, factor, size, transparent: false };
 }
 
 // ── Plate layout (plate pixels; the PDF scales the same numbers) ─
@@ -258,9 +260,26 @@ function releaseCanvas(canvas) {
 
 const SHEET_TOO_LARGE = 'This browser cannot make a canvas as large as the plate sheet. The PDF plate and the Image only PNG still work here.';
 
+function drawNearestScaled(ctx, srcPixels, srcSize, dstX, dstY, dstSize) {
+  const srcCanvas = document.createElement('canvas');
+  try {
+    srcCanvas.width = srcSize;
+    srcCanvas.height = srcSize;
+    srcCanvas.getContext('2d').putImageData(new ImageData(srcPixels, srcSize, srcSize), 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(srcCanvas, dstX, dstY, dstSize, dstSize);
+  } finally {
+    releaseCanvas(srcCanvas);
+  }
+}
+
 function artCanvas(art) {
   const { canvas, ctx } = makeCanvas(art.size, art.size, `This browser cannot make a ${art.size} px canvas, so it cannot encode the artwork as an image.`);
-  ctx.putImageData(new ImageData(art.pixels, art.size, art.size), 0, 0);
+  if (art.srcPixels && art.srcSize) {
+    drawNearestScaled(ctx, art.srcPixels, art.srcSize, 0, 0, art.size);
+  } else {
+    ctx.putImageData(new ImageData(art.pixels, art.size, art.size), 0, 0);
+  }
   return canvas;
 }
 
@@ -297,11 +316,14 @@ export async function platePNG(art, recipe, title) {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(layer, L.artX, L.artY);
     releaseCanvas(layer);
+  } else if (art.srcPixels && art.srcSize) {
+    // Opaque color-field artwork scales straight from its small plot into the sheet.
+    drawNearestScaled(ctx, art.srcPixels, art.srcSize, L.artX, L.artY, L.artSize);
   } else {
-    // Opaque artwork goes straight into the sheet: no second 4096 px canvas.
+    // Opaque 4096 px artwork (AllRGB) goes straight into the sheet: no second 4096 px canvas.
     ctx.putImageData(new ImageData(art.pixels, art.size, art.size), L.artX, L.artY);
   }
-  // The sheet holds the pixels now; let the buffer go before encoding.
+  // The sheet holds the pixels now; let any large raster buffer go before encoding.
   art.pixels = null;
 
   ctx.strokeStyle = C.rule;
@@ -364,9 +386,11 @@ function toBase64(buf) {
 }
 
 const FONT_DEADLINE_MS = 4000;
+const fontBase64Cache = new Map();
 
-// Fetch a font file, giving up (fetch and body read together) after a deadline.
-async function fetchFont(url) {
+// Fetch and base64-encode a font file once per session, with a deadline.
+async function fetchFontBase64(url) {
+  if (fontBase64Cache.has(url)) return fontBase64Cache.get(url);
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -378,7 +402,9 @@ async function fetchFont(url) {
   const load = (async () => {
     const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
     if (!res.ok) throw new Error(`font ${res.status}`);
-    return res.arrayBuffer();
+    const b64 = toBase64(await res.arrayBuffer());
+    fontBase64Cache.set(url, b64);
+    return b64;
   })();
   load.catch(() => {}); // the deadline may win; do not leave a stray rejection
   try {
@@ -402,9 +428,9 @@ async function embedFonts(pdf) {
   await Promise.all(want.map(async ([role, url, fallback, fallbackStyle]) => {
     fonts[role] = [fallback, fallbackStyle];
     try {
-      const data = await fetchFont(url);
+      const b64 = await fetchFontBase64(url);
       const file = url.split('/').pop();
-      pdf.addFileToVFS(file, toBase64(data));
+      pdf.addFileToVFS(file, b64);
       pdf.addFont(file, `aag-${role}`, 'normal');
       fonts[role] = [`aag-${role}`, 'normal'];
     } catch {
@@ -424,8 +450,10 @@ function pdfText(pdf, font, sizePx, color, text, x, y, trackingPx = 0, align = '
   pdf.text(text, px, y * PT_PER_PX, { charSpace: cs, baseline: 'alphabetic' });
 }
 
-function hex(n) {
-  return n.toString(16).padStart(2, '0');
+async function encodeArtworkPngBytes(art) {
+  const png = new Uint8Array(await (await artworkPNG(art)).arrayBuffer());
+  art.pixels = null; // encoded; the PDF keeps the compressed copy
+  return png;
 }
 
 /**
@@ -433,7 +461,7 @@ function hex(n) {
  * vector segments. Fields go in as a Flate-compressed image: jsPDF only
  * compresses images that arrive as PNG, so hand it the PNG bytes.
  */
-async function pdfArtwork(pdf, art, x, y, size) {
+async function pdfArtwork(pdf, art, x, y, size, preEncodedPng = null) {
   if (art.geometry) {
     const g = art.geometry;
     const k = size / g.width;
@@ -442,14 +470,18 @@ async function pdfArtwork(pdf, art, x, y, size) {
     pdf.setLineWidth(g.lineWidth * k);
     const s = g.segments;
     const c = g.colors;
+    let lastR = -1, lastG = -1, lastB = -1;
     for (let i = 0, j = 0; i < s.length; i += 4, j += 3) {
-      pdf.setDrawColor(`#${hex(c[j])}${hex(c[j + 1])}${hex(c[j + 2])}`);
+      const r = c[j], gr = c[j + 1], b = c[j + 2];
+      if (r !== lastR || gr !== lastG || b !== lastB) {
+        pdf.setDrawColor(r, gr, b);
+        lastR = r; lastG = gr; lastB = b;
+      }
       pdf.line(x + s[i] * k, y + s[i + 1] * k, x + s[i + 2] * k, y + s[i + 3] * k);
     }
     return;
   }
-  const png = new Uint8Array(await (await artworkPNG(art)).arrayBuffer());
-  art.pixels = null; // encoded; the PDF keeps the compressed copy
+  const png = preEncodedPng || await encodeArtworkPngBytes(art);
   pdf.addImage(png, 'PNG', x, y, size, size, 'artwork', 'FAST');
 }
 
@@ -459,14 +491,21 @@ async function newPdf() {
 }
 
 export async function artworkPDF(art) {
-  const pdf = await newPdf();
+  const [pdf, png] = await Promise.all([
+    newPdf(),
+    art.geometry ? Promise.resolve(null) : encodeArtworkPngBytes(art),
+  ]);
   const size = 612 * 0.9;
-  await pdfArtwork(pdf, art, (612 - size) / 2, (792 - size) / 2, size);
+  await pdfArtwork(pdf, art, (612 - size) / 2, (792 - size) / 2, size, png);
   return pdf.output('blob');
 }
 
 export async function platePDF(art, recipe, title) {
-  const pdf = await newPdf();
+  // Overlap jsPDF module load, font fetch/base64, and raster PNG encoding.
+  const [pdf, png] = await Promise.all([
+    newPdf(),
+    art.geometry ? Promise.resolve(null) : encodeArtworkPngBytes(art),
+  ]);
   const fonts = await embedFonts(pdf);
   const artwork = art.geometry ? 'Vector paths' : `${art.size} × ${art.size} px`;
   const L = plateLayout(art, plateRows(recipe, artwork));
@@ -478,7 +517,7 @@ export async function platePDF(art, recipe, title) {
     pdf.setFillColor(C.paper2);
     pdf.rect(P(L.frame.x), P(L.frame.y), P(L.frame.size), P(L.frame.size), 'F');
   }
-  await pdfArtwork(pdf, art, P(L.artX), P(L.artY), P(L.artSize));
+  await pdfArtwork(pdf, art, P(L.artX), P(L.artY), P(L.artSize), png);
 
   pdf.setLineCap('butt');
   pdf.setLineJoin('miter');
