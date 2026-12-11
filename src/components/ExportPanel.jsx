@@ -3,21 +3,20 @@ import { fieldExportScale } from '../lib/recipe.js';
 
 function sizeNote(plotted) {
   const r = plotted.recipe;
-  if (r.renderMode === 'trace') return '4096 × 4096 px, re-plotted from the recipe. The PDF line is vector.';
+  if (r.renderMode === 'trace') return '4096 × 4096 px PNG or vector PDF.';
   if (r.allRGBMode) return '4096 × 4096 px, every RGB color exactly once.';
-  const { factor, size } = fieldExportScale(plotted.width);
-  return `${size} × ${size} px. Each pixel of the ${plotted.width} px plot becomes a ${factor} px square.`;
+  const { size } = fieldExportScale(plotted.width);
+  return `${size} × ${size} px.`;
 }
 
 const STYLES = [
-  { value: 'plate', label: 'Plate', note: 'Plate: the artwork on a paper sheet with its recipe.' },
-  { value: 'image', label: 'Image only', note: 'Image only: just the artwork.' },
+  { value: 'plate', label: 'Plate', note: 'Includes the recipe.' },
+  { value: 'image', label: 'Image only', note: '' },
 ];
 
-export default function ExportPanel({
+function ExportPanel({
   onDownloadPNG,
   onDownloadPDF,
-  onGenerate,
   loading,
   exporting,
   plotted,
@@ -31,15 +30,6 @@ export default function ExportPanel({
 
   return (
     <div className="export-panel">
-      <button
-        className="generate-button"
-        type="button"
-        onClick={onGenerate}
-        disabled={busy}
-      >
-        {loading ? 'Plotting…' : settingsChanged ? 'Plot the new settings' : 'Generate artwork'}
-      </button>
-
       <div className="export-style" role="group" aria-label="Export style">
         {STYLES.map((s) => (
           <button
@@ -87,3 +77,5 @@ export default function ExportPanel({
     </div>
   );
 }
+
+export default React.memo(ExportPanel);

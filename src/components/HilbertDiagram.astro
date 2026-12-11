@@ -1,0 +1,229 @@
+---
+/* Hilbert space-filling curve, computed at build time for the interactive diagram. */
+function hilbertPoints(order: number) {
+  const n = 1 << order;
+  const total = n * n;
+  const pts = [];
+  for (let d = 0; d < total; d++) {
+    let t = d;
+    let x = 0;
+    let y = 0;
+    for (let s = 1; s < n; s <<= 1) {
+      const rx = 1 & (t >> 1);
+      const ry = 1 & (t ^ rx);
+      if (ry === 0) {
+        if (rx === 1) {
+          x = s - 1 - x;
+          y = s - 1 - y;
+        }
+        const tmp = x;
+        x = y;
+        y = tmp;
+      }
+      x += s * rx;
+      y += s * ry;
+      t >>= 2;
+    }
+    pts.push([x, y]);
+  }
+  return { pts, n };
+}
+
+function toPath({ pts, n }: { pts: number[][]; n: number }, size = 200, pad = 10) {
+  const inner = size - pad * 2;
+  const step = inner / (n - 1);
+  return pts
+    .map(([x, y]: number[], i: number) => {
+      const px = (pad + x * step).toFixed(2);
+      const py = (pad + y * step).toFixed(2);
+      return `${i === 0 ? "M" : "L"}${px} ${py}`;
+    })
+    .join(" ");
+}
+
+const heroPath = toPath(hilbertPoints(5));
+
+---
+<figure class="hero-plot">
+  <div class="hero-plot-stage" id="hero-plot-stage">
+    <svg class="hero-plot-svg" viewBox="0 0 200 200" role="img"
+      aria-label="A Hilbert space-filling curve being plotted">
+      <rect x="10" y="10" width="180" height="180" fill="none" stroke="var(--line-strong)" stroke-width="0.5" />
+      <path id="hero-curve" class="plot-path" d={heroPath} pathLength="1" fill="none"
+        stroke="var(--accent)" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter" />
+      <g class="plotter-head" aria-hidden="true">
+        <circle r="3" fill="none" stroke="var(--ink)" stroke-width="1" />
+        <line x1="-7" y1="0" x2="7" y2="0" stroke="var(--accent)" stroke-width="1" />
+        <line x1="0" y1="-7" x2="0" y2="7" stroke="var(--accent)" stroke-width="1" />
+        <animateMotion dur="3.4s" begin="0.2s" fill="freeze" rotate="0">
+          <mpath href="#hero-curve" />
+        </animateMotion>
+      </g>
+    </svg>
+    <div class="plot-cross" id="plot-cross" aria-hidden="true">
+      <span class="plot-cross-x"></span>
+      <span class="plot-cross-y"></span>
+      <span class="plot-cross-read mono" id="plot-cross-read">X000 Y000</span>
+    </div>
+  </div>
+  <figcaption class="plot-tag">
+    <span>A Hilbert curve through 1,024 cells</span>
+  </figcaption>
+</figure>
+
+<script>
+  document.addEventListener('astro:page-load', () => {
+    // Under reduced-motion, remove the SMIL plotter head entirely so its
+    // timeline never runs (CSS display:none only hides it).
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const head = document.querySelector(".plotter-head");
+      if (head) head.remove();
+    }
+
+    // --- Interactive coordinate crosshair over the hero plot ---
+    const stage = document.getElementById("hero-plot-stage");
+    const cross = document.getElementById("plot-cross");
+    const read = document.getElementById("plot-cross-read");
+    if (stage && cross && read && !stage.dataset.wired) {
+      stage.dataset.wired = "1";
+      const xline = cross.querySelector<HTMLElement>(".plot-cross-x");
+      const yline = cross.querySelector<HTMLElement>(".plot-cross-y");
+      const pad2 = (n: number) => String(n).padStart(2, "0");
+      let rect: DOMRect | null = null;
+      let rafId = 0;
+      let pendingX = 0;
+      let pendingY = 0;
+      let lastLabel = "";
+      const invalidate = () => { rect = null; };
+      const flushCrosshair = () => {
+        rafId = 0;
+        const r = rect || (rect = stage.getBoundingClientRect());
+        if (!r.width || !r.height) return;
+        const px = Math.min(Math.max(pendingX - r.left, 0), r.width);
+        const py = Math.min(Math.max(pendingY - r.top, 0), r.height);
+        if (xline) xline.style.transform = `translate3d(0, ${py}px, 0)`;
+        if (yline) yline.style.transform = `translate3d(${px}px, 0, 0)`;
+        const rx = Math.min(px, r.width - 72);
+        const ry = Math.min(py, r.height - 32);
+        read.style.transform = `translate3d(${rx + 8}px, ${ry + 8}px, 0)`;
+        // Real coordinate: which of the 32x32 Hilbert cells (order n=5) is under the cursor
+        const col = Math.min(31, Math.floor((px / r.width) * 32));
+        const row = Math.min(31, Math.floor((py / r.height) * 32));
+        const label = "C" + pad2(col) + " R" + pad2(row);
+        if (label !== lastLabel) {
+          lastLabel = label;
+          read.textContent = label;
+        }
+      };
+      stage.addEventListener("pointermove", (e) => {
+        pendingX = e.clientX;
+        pendingY = e.clientY;
+        if (!rafId) rafId = window.requestAnimationFrame(flushCrosshair);
+      });
+      // Re-measure per hover session; invalidate on scroll/resize while active.
+      // Listeners are scoped to the hover so nothing leaks across navigations.
+      stage.addEventListener("pointerenter", () => {
+        rect = stage.getBoundingClientRect();
+        cross.classList.add("is-on");
+        window.addEventListener("scroll", invalidate, { passive: true });
+        window.addEventListener("resize", invalidate);
+      });
+      stage.addEventListener("pointerleave", () => {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        cross.classList.remove("is-on");
+        window.removeEventListener("scroll", invalidate);
+        window.removeEventListener("resize", invalidate);
+      });
+    }
+
+  });
+</script>
+<style>
+  .hero-plot {
+    max-width: 26rem;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+
+  .hero-plot-svg {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1 / 1;
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    display: block;
+  }
+
+  .plot-path {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: draw-on 3.4s var(--easing-smooth) 0.2s forwards;
+  }
+
+  .plot-tag {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+  }
+
+  /* Plot stage holds the SVG + the interactive crosshair overlay */
+  .hero-plot-stage {
+    position: relative;
+    cursor: crosshair;
+    overflow: hidden;
+  }
+
+  /* Interactive coordinate crosshair - like a plotter bed readout */
+  .plot-cross {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+    z-index: 2;
+  }
+
+  .plot-cross.is-on {
+    opacity: 1;
+  }
+
+  .plot-cross-x,
+  .plot-cross-y {
+    position: absolute;
+    background: var(--ink);
+    opacity: 0.45;
+  }
+
+  .plot-cross-x { top: 0; left: 0; right: 0; height: 1px; will-change: transform; }
+  .plot-cross-y { left: 0; top: 0; bottom: 0; width: 1px; will-change: transform; }
+
+  .plot-cross-read {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform: translate3d(8px, 8px, 0);
+    will-change: transform;
+    padding: 0.12rem 0.36rem;
+    background: var(--ink);
+    color: var(--table);
+    font-size: 0.58rem;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+
+
+  @media (prefers-reduced-motion: reduce) {
+    .plot-path { animation: none; stroke-dashoffset: 0; }
+    .plotter-head { display: none; }
+  }
+</style>

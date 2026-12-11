@@ -1,4 +1,5 @@
 ---
+import HilbertDiagram from "../components/HilbertDiagram.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
 const aboutVideoSchema = {
@@ -40,22 +41,14 @@ const aboutVideoSchema = {
         </div>
         <h2 class="about-subheader">The Project</h2>
         <div class="about-card">
-          <p>
-            This is a small generative art project by me, Jonathan Reed! It uses
-            space-filling curves (Hilbert, Morton, Peano) plus spiral and random-walk
-            traversals, combined with color mapping to produce patterns. You control
-            the seed, traversal curve, growth mode, symmetry, and color flow, then let
-            the algorithm fill in the pixels.
-          </p>
-          <p>
-            Every output is deterministic: the same settings produce the same
-            image. Change a parameter and you get something new. It is mostly an
-            experiment in what these algorithms can draw.
-          </p>
-          <p>
-            The controls stay on screen and the gallery is one click away, so a
-            piece you like is something you can come back to and push further.
-          </p>
+          <div class="about-intro">
+            <HilbertDiagram />
+            <div>
+              <p>I built the Algorithmic Art Gallery to see how a single line can fill a square. Follow the Hilbert curve through the grid. Each turn brings the line to a cell it hasn't visited yet.</p>
+              <p>In the generator, you can draw that line or use its path to place colors. Change one setting and plot again to see what it does. The same recipe always draws the same piece.</p>
+              <a class="btn-accent" href="/#generator">Start plotting</a>
+            </div>
+          </div>
         </div>
         <p class="about-link">
           <a
@@ -76,11 +69,7 @@ const aboutVideoSchema = {
         <h2 class="about-subheader">The Technology</h2>
         <div class="about-card">
           <p>
-            Built with Astro and React, mostly static, with the heavy pixel work
-            pushed into a Web Worker so the page still responds while a piece
-            plots. The look borrows from drafting and plotter culture: warm paper,
-            graphite ink, one oxide accent, and a real measurement grid. Quiet
-            enough that the artwork is the loudest thing on the page.
+            Astro builds the pages. React runs the controls. A Web Worker plots the pixels in your browser so you can use the page while it draws.
           </p>
         </div>
 
@@ -397,7 +386,7 @@ const aboutVideoSchema = {
       }
 
       // Add click and keyboard event handlers
-      item.addEventListener("click", (e) => {
+      item.addEventListener("click", () => {
         addClickEffect(item);
         toggleFeature(item, featureItems);
       });
@@ -447,6 +436,9 @@ const aboutVideoSchema = {
 </script>
 
 <style>
+  .about-intro { display: grid; gap: 2rem; align-items: center; }
+  @media (min-width: 780px) { .about-intro { grid-template-columns: 2fr 3fr; } }
+
   /* ========================================
      ABOUT - a process documentation sheet
      ======================================== */

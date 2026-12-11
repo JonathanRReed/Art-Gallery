@@ -3,50 +3,6 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import GenerationPage from "../components/GenerationPage.jsx";
 import { studies } from "../data/studies";
 
-/* Hilbert space-filling curve, computed at build time for the hero's live trace. */
-function hilbertPoints(order: number) {
-  const n = 1 << order;
-  const total = n * n;
-  const pts = [];
-  for (let d = 0; d < total; d++) {
-    let t = d;
-    let x = 0;
-    let y = 0;
-    for (let s = 1; s < n; s <<= 1) {
-      const rx = 1 & (t >> 1);
-      const ry = 1 & (t ^ rx);
-      if (ry === 0) {
-        if (rx === 1) {
-          x = s - 1 - x;
-          y = s - 1 - y;
-        }
-        const tmp = x;
-        x = y;
-        y = tmp;
-      }
-      x += s * rx;
-      y += s * ry;
-      t >>= 2;
-    }
-    pts.push([x, y]);
-  }
-  return { pts, n };
-}
-
-function toPath({ pts, n }: { pts: number[][]; n: number }, size = 200, pad = 10) {
-  const inner = size - pad * 2;
-  const step = inner / (n - 1);
-  return pts
-    .map(([x, y]: number[], i: number) => {
-      const px = (pad + x * step).toFixed(2);
-      const py = (pad + y * step).toFixed(2);
-      return `${i === 0 ? "M" : "L"}${px} ${py}`;
-    })
-    .join(" ");
-}
-
-const heroPath = toPath(hilbertPoints(5));
-
 // Starting points - each is a real, exact recipe the generator
 // reproduces. Titles, descriptions, alt text and params all live in
 // src/data/studies.ts so the home cards and the gallery study list cannot drift
@@ -68,140 +24,34 @@ function altBody(name: string, alt: string) {
   title="Generative Art Studio | Jonathan R. Reed"
   description="Generative art generator by Jonathan R. Reed. Set the curve, seed, growth mode and color, watch the piece plot live, then export it as a PNG or PDF at 4096 × 4096."
 >
-  <!-- ===================== HERO ===================== -->
-  <section class="hero" aria-labelledby="art-index-title">
-    <div class="hero-sheet crop">
-      <span class="crop-tr"></span><span class="crop-bl"></span>
-
-      <figure class="hero-plot">
-        <div class="hero-plot-stage" id="hero-plot-stage">
-          <svg class="hero-plot-svg" viewBox="0 0 200 200" role="img"
-            aria-label="A Hilbert space-filling curve being plotted">
-            <rect x="10" y="10" width="180" height="180" fill="none" stroke="var(--line-strong)" stroke-width="0.5" />
-            <path id="hero-curve" class="plot-path" d={heroPath} pathLength="1" fill="none"
-              stroke="var(--accent)" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter" />
-            <g class="plotter-head" aria-hidden="true">
-              <circle r="3" fill="none" stroke="var(--ink)" stroke-width="1" />
-              <line x1="-7" y1="0" x2="7" y2="0" stroke="var(--accent)" stroke-width="1" />
-              <line x1="0" y1="-7" x2="0" y2="7" stroke="var(--accent)" stroke-width="1" />
-              <animateMotion dur="3.4s" begin="0.2s" fill="freeze" rotate="0">
-                <mpath href="#hero-curve" />
-              </animateMotion>
-            </g>
-          </svg>
-          <div class="plot-cross" id="plot-cross" aria-hidden="true">
-            <span class="plot-cross-x"></span>
-            <span class="plot-cross-y"></span>
-            <span class="plot-cross-read mono" id="plot-cross-read">X000 Y000</span>
-          </div>
-        </div>
-        <figcaption class="plot-tag">
-          <span class="mono">FIG.01</span>
-          <span>Hilbert order n=5 · 1,024 cells · live trace</span>
-        </figcaption>
-      </figure>
-
-      <div class="hero-copy">
-        <p class="eyebrow">Generative art studio</p>
-        <h1 id="art-index-title" class="hero-title">Algorithmic <br />Art Gallery</h1>
-        <p class="hero-lead">
-          Make artwork from space-filling curves, growth modes, color, symmetry,
-          and seeds. Every saved piece regenerates exactly from its settings, then
-          exports for screen or print.
-        </p>
-        <dl class="titleblock">
-          <div><dt>Author</dt><dd>Jonathan R. Reed</dd></div>
-          <div><dt>Method</dt><dd>Hilbert · Morton</dd></div>
-          <div><dt>Output</dt><dd>PNG · PDF · 4096²</dd></div>
-          <div><dt>Rev</dt><dd>2026.12.02</dd></div>
-        </dl>
-        <div class="hero-cta-group">
-          <a href="#generator" class="btn-accent">Start plotting</a>
-          <a href="/gallery/" class="btn">View gallery</a>
-          <a href="/about/" class="btn-ghost">About<span class="sr-only"> the Algorithmic Art Gallery</span></a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== PRESETS ===================== -->
-  <section class="presets" aria-labelledby="presets-title">
-    <header class="section-head" data-reveal>
-      <p class="eyebrow">Start from a pattern</p>
-      <h2 id="presets-title" class="section-title">Recipes to remix</h2>
-      <p class="section-desc">
-        Each one is a real, reproducible piece. Pick one to load its recipe into
-        the generator below and start editing.
-      </p>
-    </header>
-    <div class="presets-grid" data-reveal>
-      {presets.map((p) => (
-        <button
-          type="button"
-          class="preset-card"
-          aria-label={`Plot ${p.name}. ${altBody(p.name, p.alt)}`}
-          data-preset={JSON.stringify(p.params)}
-        >
-          <span class="preset-thumb">
-            <canvas width={p.params.previewSize} height={p.params.previewSize} data-preset-canvas aria-hidden="true"></canvas>
-            <span class="preset-plotting mono" aria-hidden="true">plotting…</span>
-            <span class={`preset-mode mono${p.mode === "Trace" ? " is-trace" : ""}`}>{p.mode}</span>
-          </span>
-          <span class="preset-meta">
-            <span class="preset-name">{p.name}</span>
-            <span class="preset-sub mono">{p.sub}</span>
-          </span>
-        </button>
-      ))}
-    </div>
-    <p class="presets-note">
-      Each recipe is written up in the collection, with the settings that made it
-      and what those settings do to the drawing.
-      <a href="/gallery/#studies">Read the study notes</a>.
-    </p>
-  </section>
-
-  <!-- ===================== GENERATOR ===================== -->
-  <section id="generator" class="generator">
-    <header class="section-head" data-reveal>
-      <p class="eyebrow">The generator</p>
-      <h2 class="section-title">Plot a new piece</h2>
-    </header>
-
-    <div class="art-loader" id="art-loader">
-      <div class="loader-container crop">
-        <span class="crop-tr"></span><span class="crop-bl"></span>
-        <div class="loader-spinner" aria-hidden="true"></div>
-        <div class="loader-text mono">Loading the generator</div>
-        <div class="loader-subtext mono">One moment<span class="loader-cursor">_</span></div>
-      </div>
-    </div>
-
+  <section class="page-shell generator" id="generator" aria-labelledby="art-index-title">
+    <h1 class="sr-only" id="art-index-title">Algorithmic Art Gallery</h1>
+    <p class="sr-only">Make artwork with space-filling curves, growth modes, symmetry and seeds. Save your pieces in this browser or export a PNG or PDF.</p>
     <div class="generator-container">
+      <div class="presets-grid" role="group" aria-label="Recipes to remix">
+        {presets.map((p) => (
+          <button
+            type="button"
+            class="preset-card"
+            aria-label={`Plot ${p.name}. ${altBody(p.name, p.alt)}`}
+            title={`Plot ${p.name}`}
+            data-preset={JSON.stringify(p.params)}
+            data-name={p.name}
+            disabled
+          >
+            <canvas width={p.params.previewSize} height={p.params.previewSize} data-preset-canvas aria-hidden="true"></canvas>
+            <span>{p.name}</span>
+          </button>
+        ))}
+        <a href="/gallery/#studies" class="study-notes">Study notes</a>
+      </div>
       <GenerationPage client:only="react">
-        {/* Shown until the island hydrates. Same shell classes as the real
-            generator, sized to it, so nothing jumps when it arrives. */}
-        <div slot="fallback" class="main-container gen-fallback" id="gen-fallback">
-          <div class="controls-wrapper">
-            <div class="panel-container gen-fallback-panel" aria-hidden="true"></div>
-          </div>
-          <div class="preview-wrapper">
-            <div class="preview-container">
-              <div class="preview-canvas-frame">
-                <div class="preview-plate crop">
-                  <span class="crop-tr"></span><span class="crop-bl"></span>
-                  <div class="preview-canvas-viewport gen-fallback-plate" role="status">
-                    <p class="gen-fallback-text mono">
-                      Setting up the plotter<span class="gen-fallback-cursor">_</span>
-                    </p>
-                    <div class="gen-fallback-stalled" hidden>
-                      <p>The generator has not loaded. The connection may have stalled.</p>
-                      <button type="button" class="btn-accent" data-reload>Reload</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="gen-fallback-rest" aria-hidden="true"></div>
+        <div slot="fallback" id="gen-fallback" class="preview-wrapper" role="status">
+          <div class="preview-plate gen-fallback-plate">
+            <p class="gen-fallback-text">Loading the generator…</p>
+            <div class="gen-fallback-stalled" hidden>
+              <p>The generator hasn't loaded.</p>
+              <button type="button" class="btn-accent" data-reload>Reload</button>
             </div>
           </div>
         </div>
@@ -228,102 +78,19 @@ function altBody(name: string, alt: string) {
       }
     });
 
-    // The intro loader and the generator's placeholder. The island replaces
-    // the placeholder when it mounts, so "ready" is read from the page itself
-    // as well as from the generator's event, which may fire before this runs.
-    function wireGenerator() {
-      var section = document.getElementById("generator");
+    function initIndex() {
+      const section = document.getElementById("generator");
       if (!section || section.dataset.wired) return;
       section.dataset.wired = "1";
-      var loader = document.getElementById("art-loader");
-      var fallback = document.getElementById("gen-fallback");
-      var timers = [];
-      var isReady = function () { return !fallback || !fallback.isConnected; };
-
-      var hide = function () {
-        if (!loader || loader.dataset.done) return;
-        loader.dataset.done = "1";
-        loader.classList.add("fade-out");
-        timers.push(setTimeout(function () { loader.style.display = "none"; }, 500));
-      };
-      var onReady = function () { hide(); };
-      window.addEventListener("aag-generator-ready", onReady);
-      if (isReady()) hide();
-      // Hard stop, so the overlay can never stay up.
-      timers.push(setTimeout(hide, 3000));
-
-      // If the island has not mounted after 8 s (slow or stalled script),
-      // say so in the placeholder and offer a reload.
-      timers.push(setTimeout(function () {
-        if (isReady()) return;
-        var text = fallback.querySelector(".gen-fallback-text");
-        var stalled = fallback.querySelector(".gen-fallback-stalled");
-        if (text) text.hidden = true;
-        if (stalled) {
-          stalled.hidden = false;
-          var btn = stalled.querySelector("[data-reload]");
-          if (btn) btn.addEventListener("click", function () { location.reload(); });
-        }
-      }, 8000));
-
-      onLeave(function () {
-        window.removeEventListener("aag-generator-ready", onReady);
-        timers.forEach(clearTimeout);
-      });
-    }
-
-    // Run now for a cold load (the elements are already parsed above), and on
-    // every later visit through the client router.
-    wireGenerator();
-
-    function initIndex() {
-      // Under reduced-motion, remove the SMIL plotter head entirely so its
-      // timeline never runs (CSS display:none only hides it).
-      if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        const head = document.querySelector(".plotter-head");
-        if (head) head.remove();
-      }
-
-      // (The intro loader is dismissed by the top-level handler above, tied to
-      //  the generator-ready signal - not gated behind this page-load handler.)
-
-      // --- Interactive coordinate crosshair over the hero plot ---
-      const stage = document.getElementById("hero-plot-stage");
-      const cross = document.getElementById("plot-cross");
-      const read = document.getElementById("plot-cross-read");
-      if (stage && cross && read && !stage.dataset.wired) {
-        stage.dataset.wired = "1";
-        const xline = cross.querySelector(".plot-cross-x");
-        const yline = cross.querySelector(".plot-cross-y");
-        const pad2 = (n) => String(n).padStart(2, "0");
-        let rect = null;
-        const invalidate = () => { rect = null; };
-        stage.addEventListener("pointermove", (e) => {
-          const r = rect || (rect = stage.getBoundingClientRect());
-          const px = Math.min(Math.max(e.clientX - r.left, 0), r.width);
-          const py = Math.min(Math.max(e.clientY - r.top, 0), r.height);
-          if (xline) xline.style.top = py + "px";
-          if (yline) yline.style.left = px + "px";
-          read.style.left = px + "px";
-          read.style.top = py + "px";
-          // Real coordinate: which of the 32x32 Hilbert cells (order n=5) is under the cursor
-          const col = Math.min(31, Math.floor((px / r.width) * 32));
-          const row = Math.min(31, Math.floor((py / r.height) * 32));
-          read.textContent = "C" + pad2(col) + " R" + pad2(row);
-        });
-        // Re-measure per hover session; invalidate on scroll/resize while active.
-        // Listeners are scoped to the hover so nothing leaks across navigations.
-        stage.addEventListener("pointerenter", () => {
-          rect = stage.getBoundingClientRect();
-          cross.classList.add("is-on");
-          window.addEventListener("scroll", invalidate, { passive: true });
-          window.addEventListener("resize", invalidate);
-        });
-        stage.addEventListener("pointerleave", () => {
-          cross.classList.remove("is-on");
-          window.removeEventListener("scroll", invalidate);
-          window.removeEventListener("resize", invalidate);
-        });
+      const fallback = document.getElementById("gen-fallback");
+      if (fallback) {
+        const timer = setTimeout(() => {
+          if (!fallback.isConnected) return;
+          fallback.querySelector(".gen-fallback-text").hidden = true;
+          fallback.querySelector(".gen-fallback-stalled").hidden = false;
+          fallback.querySelector("[data-reload]").onclick = () => location.reload();
+        }, 8000);
+        onLeave(() => clearTimeout(timer));
       }
 
       // --- Preset patterns: click a card to load its recipe + plot it ---
@@ -336,31 +103,65 @@ function altBody(name: string, alt: string) {
           let params;
           try { params = JSON.parse(card.dataset.preset); } catch (err) { return; }
           window.dispatchEvent(new CustomEvent("aag-load-preset", { detail: params }));
-          document.getElementById("generator")?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
       }
 
-      // Render preset thumbnails live from their real recipes, via a small worker pool
-      const toRender = presetCards.filter((c) => !c.dataset.rendered);
+      // Render preset thumbnails live from their real recipes, via a small worker pool.
+      // Finished study pixels are cached in memory for the session so navigating
+      // between Home and Gallery (or clicking a study preset) avoids recomputing them.
+      var studyCache = window.__aagStudyCache || (window.__aagStudyCache = new Map());
+      function studyKey(params, size) {
+        return JSON.stringify([
+          params.renderMode || "fill", params.curveType, params.seed, params.growthMode,
+          params.seedShape, params.symmetryMode, params.colorProgression, params.gradientMap,
+          params.branchingFactor, params.growthRate, params.randomness, params.distanceRandomness,
+          params.colorSampleSize, Boolean(params.dithering), Boolean(params.antiAliasing),
+          Boolean(params.allRGBMode), params.traceStroke, params.traceDensity, size, params.patternSize,
+        ]);
+      }
+
+      const unrendered = presetCards.filter((c) => !c.dataset.rendered);
+      const toRender = [];
+      for (let i = 0; i < unrendered.length; i++) {
+        const card = unrendered[i];
+        const canvas = card.querySelector("canvas");
+        let params;
+        try { params = JSON.parse(card.dataset.preset); } catch (err) { card.dataset.rendered = "1"; continue; }
+        const size = canvas ? canvas.width : 128;
+        const key = studyKey(params, size);
+        const cached = studyCache.get(key);
+        if (cached && cached.buffer && canvas) {
+          try {
+            canvas.getContext("2d").putImageData(new ImageData(cached.buffer, size, size), 0, 0);
+            card.classList.add("is-rendered");
+            card.dataset.rendered = "1";
+            continue;
+          } catch (err) {}
+        }
+        toRender.push({ card, canvas, params, size, key });
+      }
+
       if (toRender.length) {
         let next = 0;
         const POOL = Math.min(3, toRender.length);
         const pump = (worker) => {
           if (!worker || next >= toRender.length) { if (worker) worker.terminate(); return; }
-          const card = toRender[next++];
-          const canvas = card.querySelector("canvas");
-          let params;
-          try { params = JSON.parse(card.dataset.preset); } catch (err) { card.dataset.rendered = "1"; return pump(worker); }
-          const size = canvas ? canvas.width : 128;
+          const item = toRender[next++];
+          const { card, canvas, params, size, key } = item;
           worker.onmessage = (e) => {
             if (e.data.error) { card.dataset.rendered = "1"; return pump(worker); }
             if (!e.data.buffer) return;
             // Live frames show the field growing, so the box is never blank
             // on a slow device; the last message is the finished piece.
             try {
-              const buf = new Uint8ClampedArray(e.data.buffer);
+              const buf = e.data.buffer instanceof Uint8ClampedArray
+                ? e.data.buffer
+                : new Uint8ClampedArray(e.data.buffer);
               canvas.getContext("2d").putImageData(new ImageData(buf, size, size), 0, 0);
               card.classList.add("is-rendered");
+              if (!e.data.preview) {
+                studyCache.set(key, { buffer: buf, width: size });
+              }
             } catch (err) {}
             if (!e.data.preview) {
               card.dataset.rendered = "1";
@@ -381,538 +182,65 @@ function altBody(name: string, alt: string) {
       }
     }
 
-    document.addEventListener("astro:page-load", function () {
-      wireGenerator();
-      initIndex();
-    });
+    document.addEventListener("astro:page-load", initIndex);
+    initIndex();
   })();
 </script>
 
 <style>
-  /* ===================== HERO ===================== */
-  .hero {
-    width: 100%;
-    max-width: var(--page-max);
-    margin: clamp(1.5rem, 5vw, 3.5rem) auto 0;
-    padding-inline: var(--gutter);
-    box-sizing: border-box;
+  .generator {
+    margin-top: clamp(1rem, 3vw, 2.6rem);
+    scroll-margin-top: 6rem;
   }
-
-  .hero-sheet {
-    background: var(--paper);
-    border: var(--surface-border);
+  .generator-container {
     display: grid;
-    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-    gap: clamp(1.5rem, 4vw, 3rem);
-    padding: clamp(1.5rem, 4vw, 3rem);
-    align-items: center;
+    grid-template-columns: clamp(4.5rem, 7vw, 5.6rem) minmax(0, 1fr) clamp(21rem, 32vw, 25rem);
+    gap: clamp(1rem, 2.6vw, 2.5rem);
+    align-items: start;
   }
-
-  .hero-plot {
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-
-  .hero-plot-svg {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 1 / 1;
-    background: var(--paper-2);
-    border: 1px solid var(--line);
-    display: block;
-  }
-
-  .plot-path {
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    animation: draw-on 3.4s var(--easing-smooth) 0.2s forwards;
-  }
-
-  .plot-tag {
-    display: flex;
-    align-items: baseline;
-    gap: 0.6rem;
-    font-family: var(--font-mono);
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--ink-2);
-  }
-
-  .plot-tag .mono {
-    color: var(--accent-strong);
-    font-size: 0.68rem;
-    letter-spacing: 0.1em;
-  }
-
-  /* Plot stage holds the SVG + the interactive crosshair overlay */
-  .hero-plot-stage {
-    position: relative;
-    cursor: crosshair;
-  }
-
-  /* Interactive coordinate crosshair - like a plotter bed readout */
-  .plot-cross {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity var(--transition-fast);
-    z-index: 2;
-  }
-
-  .plot-cross.is-on {
-    opacity: 1;
-  }
-
-  .plot-cross-x,
-  .plot-cross-y {
-    position: absolute;
-    background: var(--ink);
-    opacity: 0.45;
-  }
-
-  .plot-cross-x { left: 0; right: 0; height: 1px; }
-  .plot-cross-y { top: 0; bottom: 0; width: 1px; }
-
-  .plot-cross-read {
-    position: absolute;
-    transform: translate(8px, 8px);
-    padding: 0.12rem 0.36rem;
-    background: var(--ink);
-    color: var(--table);
-    font-size: 0.58rem;
-    letter-spacing: 0.06em;
-    white-space: nowrap;
-  }
-
-  /* Choreographed hero entrance - the sheet plots itself in */
-  @keyframes heroIn {
-    from { opacity: 0; transform: translateY(16px); }
-    to { opacity: 1; transform: none; }
-  }
-
-  /* The plot bed stays still while it draws; the copy column staggers in */
-  .hero-copy > .eyebrow,
-  .hero-title,
-  .hero-lead,
-  .titleblock,
-  .hero-cta-group {
-    animation: heroIn 0.7s var(--easing-smooth) both;
-  }
-
-  .hero-copy > .eyebrow { animation-delay: 0.08s; }
-  .hero-title { animation-delay: 0.16s; }
-  .hero-lead { animation-delay: 0.3s; }
-  .titleblock { animation-delay: 0.42s; }
-  .hero-cta-group { animation-delay: 0.54s; }
-
-  .hero-copy {
-    min-width: 0;
-  }
-
-  .hero-title {
-    font-family: var(--font-display);
-    font-size: clamp(2.75rem, 8vw, 5.75rem);
-    font-weight: 480;
-    line-height: 0.96;
-    letter-spacing: -0.03em;
-    margin: 0.9rem 0 1.1rem;
-    color: var(--ink);
-  }
-
-  .hero-lead {
-    max-width: 54ch;
-    color: var(--ink-2);
-    font-size: 1.05rem;
-    line-height: 1.7;
-    margin: 0 0 1.6rem;
-  }
-
-  .titleblock {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--line-strong);
-    border: var(--surface-border);
-    margin: 0 0 1.75rem;
-  }
-
-  .titleblock > div {
-    background: var(--paper);
-    padding: 0.65rem 0.85rem;
-  }
-
-  .titleblock dt {
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
-    color: var(--ink-3);
-    margin-bottom: 0.2rem;
-  }
-
-  .titleblock dd {
-    margin: 0;
-    font-family: var(--font-mono);
-    font-size: 0.82rem;
-    font-weight: 500;
-    color: var(--ink);
-  }
-
-  .hero-cta-group {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.7rem;
-  }
-
-  /* Section heads use the global .section-head / .section-title / .section-desc
-     primitives (defined in global.css) so every page frames sections identically. */
-
-  /* ===================== PRESETS ===================== */
-  .presets {
-    width: 100%;
-    max-width: var(--page-max);
-    margin: var(--section-gap) auto 0;
-    padding-inline: var(--gutter);
-    box-sizing: border-box;
-  }
-
   .presets-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 1.1rem;
-    margin-top: 1.75rem;
+    gap: clamp(0.7rem, 1.6vh, 1.25rem);
+    text-align: center;
   }
-
   .preset-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    text-align: left;
-    padding: 0;
+    display: grid;
+    gap: 0.4rem;
+    min-width: 0;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    color: var(--ink-2);
+    justify-items: center;
+  }
+  .preset-card canvas {
+    width: min(100%, clamp(3.6rem, 8vh, 5.5rem));
+    aspect-ratio: 1;
     background: var(--paper);
-    border: var(--surface-border);
-    color: var(--ink);
-    cursor: pointer;
-    font: inherit;
-    transition: border-color var(--transition-base);
-  }
-
-  .preset-card:hover,
-  .preset-card:focus-visible {
-    border-color: var(--accent);
-  }
-
-  .preset-thumb {
-    position: relative;
-    display: block;
-    aspect-ratio: 1 / 1;
-    background: var(--paper-2);
-    border-bottom: 1px solid var(--line);
-    overflow: hidden;
-  }
-
-  .preset-thumb canvas {
-    width: 100%;
-    height: 100%;
-    display: block;
-    image-rendering: pixelated;
-    opacity: 0;
-    transition: opacity var(--transition-slow);
-  }
-
-  .preset-card.is-rendered .preset-thumb canvas {
-    opacity: 1;
-  }
-
-  .preset-plotting {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.62rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--ink-3);
-    transition: opacity var(--transition-fast);
-  }
-
-  .preset-card.is-rendered .preset-plotting {
-    opacity: 0;
-  }
-
-  /* mode badge - tells you at a glance which render mode made the piece */
-  .preset-mode {
-    position: absolute;
-    top: 0.45rem;
-    left: 0.45rem;
-    z-index: 2;
-    padding: 0.18rem 0.4rem;
-    font-size: 0.56rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--ink);
-    background: var(--paper);
-    border: 1px solid var(--line-strong);
-  }
-
-  .preset-mode.is-trace {
-    color: var(--accent-ink);
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-
-  /* "plot this" affordance slides up on hover */
-  .preset-thumb::after {
-    content: "↳ plot this";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    padding: 0.4rem 0.6rem;
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--accent-ink);
-    background: var(--accent);
-    transform: translateY(100%);
+    box-shadow: 0 1px 4px #15203420;
     transition: transform var(--transition-base);
-    pointer-events: none;
   }
-
-  .preset-card:hover .preset-thumb::after,
-  .preset-card:focus-visible .preset-thumb::after {
-    transform: translateY(0);
+  .preset-card:not(.is-rendered) canvas { background: var(--paper-2); }
+  .preset-card:hover canvas { transform: scale(1.045); }
+  .preset-card[aria-pressed="true"] canvas {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
   }
-
-  .preset-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-    padding: 0.7rem 0.85rem;
+  .preset-card[aria-pressed="true"] { color: var(--accent-strong); font-weight: 600; }
+  .study-notes { font-size: 0.8rem; text-decoration: underline; color: var(--ink-2); }
+  .gen-fallback-plate { display: grid; place-items: center; text-align: center; }
+  @media(max-width: 940px) {
+    .generator-container { grid-template-columns: minmax(0, 1fr) 21rem; }
+    .presets-grid { grid-column: 1 / -1; grid-template-columns: repeat(6,minmax(0,1fr)) auto; align-items: center; }
   }
-
-  .preset-name {
-    font-family: var(--font-display);
-    font-size: 1.02rem;
-    font-weight: 480;
-    letter-spacing: -0.01em;
+  @media(max-width: 760px) {
+    .generator { max-width: 38rem; }
+    .generator-container { grid-template-columns: minmax(0,1fr); gap: 1.2rem; }
+    .presets-grid { grid-template-columns: repeat(6,minmax(0,1fr)); gap: 0.7rem; }
+    .preset-card canvas { width: 100%; }
+    .preset-card span { display: none; }
+    .study-notes { grid-column: 1 / -1; justify-self: end; }
   }
-
-  .preset-sub {
-    font-size: 0.66rem;
-    letter-spacing: 0.08em;
-    color: var(--ink-2);
-  }
-
-  .presets-note {
-    margin: 1.1rem 0 0;
-    max-width: 62ch;
-    color: var(--ink-2);
-    font-size: 0.92rem;
-    line-height: 1.65;
-  }
-
-  .presets-note a {
-    color: var(--ink);
-    text-decoration: underline;
-    text-underline-offset: 0.2em;
-  }
-
-  .presets-note a:hover {
-    color: var(--accent-strong);
-  }
-
-  /* ===================== GENERATOR + LOADER ===================== */
-  .generator {
-    width: 100%;
-    max-width: var(--page-max);
-    margin: var(--section-gap) auto 0;
-    padding-inline: var(--gutter);
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    position: relative;
-  }
-
-  .generator .section-head {
-    align-self: center;
-    text-align: center;
-  }
-
-  .generator .section-head .eyebrow {
-    justify-content: center;
-  }
-
-  .generator-container {
-    width: 100%;
-  }
-
-  /* ---- Placeholder until the generator island hydrates ---- */
-  .gen-fallback-panel {
-    min-height: 1322px;
-  }
-
-  .gen-fallback-plate {
-    aspect-ratio: 1 / 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 1rem;
-    padding: 1.5rem;
-    box-sizing: border-box;
-    text-align: center;
-  }
-
-  .gen-fallback-text {
-    margin: 0;
-    font-size: 0.74rem;
-    color: var(--ink-2);
-  }
-
-  .gen-fallback-cursor {
-    color: var(--accent);
-    animation: blink 1s step-end infinite;
-  }
-
-  .gen-fallback-stalled p {
-    margin: 0 0 1rem;
-    max-width: 30ch;
-    font-family: var(--font-mono);
-    font-size: 0.74rem;
-    letter-spacing: 0.06em;
-    line-height: 1.6;
-    color: var(--ink);
-  }
-
-  .gen-fallback-stalled[hidden],
-  .gen-fallback-text[hidden] {
-    display: none;
-  }
-
-  /* export block + action row + note, which sit under the plate */
-  .gen-fallback-rest {
-    min-height: 365px;
-  }
-
-  @media (max-width: 480px) {
-    .gen-fallback-panel {
-      min-height: 1314px;
-    }
-    .gen-fallback-rest {
-      min-height: 450px;
-    }
-  }
-
-  .art-loader {
-    position: fixed;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 50;
-    background: var(--overlay);
-    backdrop-filter: blur(6px);
-    opacity: 1;
-    transition: opacity var(--transition-slow);
-  }
-
-  .art-loader.fade-out {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .loader-container {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 1rem;
-    background: var(--paper);
-    padding: 2.5rem 4rem;
-    border: var(--border-strong);
-  }
-
-  .loader-spinner {
-    width: 38px;
-    height: 38px;
-    border: 2px solid var(--line-strong);
-    border-top-color: var(--accent);
-    animation: spin 0.8s linear infinite;
-  }
-
-  .loader-text {
-    color: var(--ink);
-    font-weight: 600;
-    font-size: 0.8rem;
-    letter-spacing: 0.14em;
-  }
-
-  .loader-subtext {
-    color: var(--ink-2);
-    font-size: 0.7rem;
-    letter-spacing: 0.08em;
-  }
-
-  .loader-cursor {
-    color: var(--accent);
-    animation: blink 1s step-end infinite;
-  }
-
-  /* ===================== RESPONSIVE ===================== */
-  @media (max-width: 860px) {
-    .hero-sheet {
-      grid-template-columns: 1fr;
-    }
-    .hero-plot {
-      max-width: 360px;
-    }
-  }
-
-  @media (max-width: 520px) {
-    .hero-cta-group .btn,
-    .hero-cta-group .btn-accent,
-    .hero-cta-group .btn-ghost {
-      flex: 1 1 100%;
-    }
-    .titleblock {
-      grid-template-columns: 1fr;
-    }
-    .loader-container {
-      padding: 2rem 2.5rem;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .plot-path {
-      animation: none;
-      stroke-dashoffset: 0;
-    }
-    .loader-cursor,
-    .gen-fallback-cursor {
-      animation: none;
-    }
-    .plotter-head {
-      display: none;
-    }
-    .hero-plot,
-    .hero-copy > .eyebrow,
-    .hero-title,
-    .hero-lead,
-    .titleblock,
-    .hero-cta-group {
-      animation: none;
-      opacity: 1;
-      transform: none;
-    }
-    .preset-card:hover,
-    .preset-card:focus-visible {
-      transform: none;
-    }
+  @media(prefers-reduced-motion: reduce) {
+    .preset-card:hover canvas { transform: none; }
   }
 </style>

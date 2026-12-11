@@ -1,32 +1,21 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-function checkSerializable(obj, name = 'object') {
-  try {
-    const serialized = JSON.stringify(obj);
-    if (serialized === undefined) {
-      console.warn(`${name} serializes to undefined`);
-      return false;
-    }
-    return true;
-  } catch (err) {
-    console.error(`${name} is not serializable:`, err.message);
-    return false;
-  }
-}
+const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+});
+const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
 function formatDate(ts) {
-  return new Date(ts).toLocaleDateString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-  });
+  return DATE_FORMATTER.format(ts);
 }
 
 function formatTime(ts) {
-  return new Date(ts).toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return TIME_FORMATTER.format(ts);
 }
 
 function classNames(...classes) {
@@ -124,6 +113,135 @@ const SORT_OPTIONS = [
   { key: 'seed', label: 'Seed' },
 ];
 
+const GalleryCard = React.memo(function GalleryCard({
+  entry,
+  idx,
+  batchMode,
+  isSelected,
+  isConfirmingDelete,
+  onToggleSelection,
+  onView,
+  onDownload,
+  onRegenerate,
+  onRequestDelete,
+  onCancelDelete,
+  onConfirmDelete,
+}) {
+  const { item, title, alt, dateLabel } = entry;
+  return (
+    <div
+      className="gallery-card"
+      role="listitem"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (batchMode) {
+            onToggleSelection(item.savedAt);
+          } else {
+            onView(idx);
+          }
+        }
+      }}
+    >
+      {batchMode && (
+        <label className="gallery-card-checkbox">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => onToggleSelection(item.savedAt)}
+            aria-label={`Select ${title}`}
+          />
+        </label>
+      )}
+
+      {isConfirmingDelete && (
+        <div className="gallery-delete-confirm">
+          <p>Delete this study?</p>
+          <div className="gallery-delete-confirm-actions">
+            <button
+              type="button"
+              className="gallery-delete-confirm-btn cancel"
+              onClick={onCancelDelete}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="gallery-delete-confirm-btn confirm"
+              onClick={() => onConfirmDelete(item.savedAt)}
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="gallery-card-image-wrapper">
+        <img
+          src={item.imageDataUrl}
+          alt={alt}
+          className="gallery-card-image"
+          data-mode={item.params.renderMode || 'fill'}
+          loading="lazy"
+          decoding="async"
+          onClick={() => {
+            if (batchMode) onToggleSelection(item.savedAt);
+            else onView(idx);
+          }}
+        />
+      </div>
+      <div className="gallery-card-info-below">
+        <span>{title}</span>
+        <span>{dateLabel}</span>
+      </div>
+      <div className="gallery-card-actions">
+        <button
+          type="button"
+          className="gallery-card-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onView(idx);
+          }}
+        >
+          View
+        </button>
+        <button
+          type="button"
+          className="gallery-card-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload(item);
+          }}
+        >
+          Download
+        </button>
+        <button
+          type="button"
+          className="gallery-card-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRegenerate(item);
+          }}
+        >
+          Regenerate
+        </button>
+        <button
+          type="button"
+          className="gallery-card-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestDelete(item.savedAt);
+          }}
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+});
+
 export default function GalleryPage() {
   const [gallery, setGallery] = useState([]);
   const [viewIndex, setViewIndex] = useState(null);
@@ -146,54 +264,59 @@ export default function GalleryPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (gallery.length === 0 && !localStorage.getItem('gallery')) return;
-    try {
-      localStorage.setItem('gallery', JSON.stringify(gallery));
-    } catch (error) {
-      console.error('Error saving gallery:', error);
-    }
+  // Precompute display labels and lowercased search index once per gallery update
+  // so typing in search, sorting, or opening the lightbox does minimal work.
+  const preparedGallery = useMemo(() => {
+    return gallery.map((item) => {
+      const p = item.params || {};
+      const searchText = [
+        p.curveType || '',
+        p.gradientMap || '',
+        String(p.seed),
+        p.growthMode || '',
+        p.symmetryMode || '',
+        p.colorProgression || '',
+        p.colorOrdering || '',
+      ].join('\0').toLowerCase();
+      return {
+        item,
+        searchText,
+        title: titleForArtwork(p),
+        alt: describeArtwork(p),
+        dateLabel: formatDate(item.savedAt),
+      };
+    });
   }, [gallery]);
 
   const filteredGallery = useMemo(() => {
-    let items = gallery;
+    let entries = preparedGallery;
 
     if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      items = items.filter((item) => {
-        const p = item.params;
-        return (
-          (p.curveType || '').toLowerCase().includes(q) ||
-          String(p.seed).includes(q) ||
-          (p.growthMode || '').toLowerCase().includes(q) ||
-          (p.symmetryMode || '').toLowerCase().includes(q) ||
-          (p.colorProgression || '').toLowerCase().includes(q) ||
-          (p.colorOrdering || '').toLowerCase().includes(q)
-        );
-      });
+      const q = searchQuery.trim().toLowerCase();
+      entries = entries.filter((entry) => entry.searchText.includes(q));
     }
 
-    const sorted = [...items];
+    const sorted = [...entries];
     switch (sortKey) {
       case 'dateDesc':
-        sorted.sort((a, b) => b.savedAt - a.savedAt);
+        sorted.sort((a, b) => b.item.savedAt - a.item.savedAt);
         break;
       case 'dateAsc':
-        sorted.sort((a, b) => a.savedAt - b.savedAt);
+        sorted.sort((a, b) => a.item.savedAt - b.item.savedAt);
         break;
       case 'curveType':
         sorted.sort((a, b) =>
-          (a.params.curveType || '').localeCompare(b.params.curveType || '')
+          (a.item.params.curveType || '').localeCompare(b.item.params.curveType || '')
         );
         break;
       case 'seed':
-        sorted.sort((a, b) => (a.params.seed || 0) - (b.params.seed || 0));
+        sorted.sort((a, b) => (a.item.params.seed || 0) - (b.item.params.seed || 0));
         break;
       default:
         break;
     }
     return sorted;
-  }, [gallery, sortKey, searchQuery]);
+  }, [preparedGallery, sortKey, searchQuery]);
 
   useEffect(() => {
     if (viewIndex === null) return;
@@ -221,17 +344,14 @@ export default function GalleryPage() {
     document.addEventListener('keydown', handleKeyDown);
     document.body.style.overflow = 'hidden';
 
-    setTimeout(() => {
-      if (modalRef.current) {
-        modalRef.current.focus();
-      }
-    }, 10);
-
+    const dialog = modalRef.current;
+    dialog?.showModal();
     return () => {
+      dialog?.close();
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = '';
     };
-  }, [viewIndex, filteredGallery.length]);
+  }, [viewIndex !== null, filteredGallery.length]);
 
   useEffect(() => {
     if (viewIndex === null || !modalImageRef.current) {
@@ -264,49 +384,66 @@ export default function GalleryPage() {
     }
   }, [viewIndex]);
 
-  function handleView(idx) {
+  const handleView = useCallback((idx) => {
     setViewIndex(idx);
-  }
+  }, []);
 
-  function handleCloseModal() {
+  const handleCloseModal = useCallback(() => {
     setViewIndex(null);
-  }
+  }, []);
 
-  function handlePrev() {
+  const handlePrev = useCallback(() => {
     setViewIndex((prev) => (prev !== null && prev > 0 ? prev - 1 : prev));
-  }
+  }, []);
 
-  function handleNext() {
+  const handleNext = useCallback(() => {
     setViewIndex((prev) =>
       prev !== null && prev < filteredGallery.length - 1 ? prev + 1 : prev
     );
-  }
+  }, [filteredGallery.length]);
 
-  function handleDelete(id) {
-    try {
-      const updated = gallery.filter((item) => item.savedAt !== id);
-      if (!checkSerializable(updated, 'updated gallery')) {
-        console.error('Cannot serialize updated gallery');
-        return;
+  const handleDelete = useCallback((id) => {
+    setGallery((current) => {
+      try {
+        const updated = current.filter((item) => item.savedAt !== id);
+        const serialized = JSON.stringify(updated);
+        if (serialized === undefined) {
+          console.error('Cannot serialize updated gallery');
+          return current;
+        }
+        localStorage.setItem('gallery', serialized);
+        setSelectedIds((prev) => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+        return updated;
+      } catch (error) {
+        console.error('Error deleting from gallery:', error);
+        return current;
       }
-      setGallery(updated);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    } catch (error) {
-      console.error('Error deleting from gallery:', error);
-    }
-  }
+    });
+  }, []);
+
+  const handleConfirmDelete = useCallback((id) => {
+    handleDelete(id);
+    setDeleteConfirmId(null);
+  }, [handleDelete]);
+
+  const handleCancelDelete = useCallback(() => {
+    setDeleteConfirmId(null);
+  }, []);
 
   function handleBatchDelete() {
     try {
       const updated = gallery.filter((item) => !selectedIds.has(item.savedAt));
-      if (!checkSerializable(updated, 'updated gallery')) {
+      const serialized = JSON.stringify(updated);
+      if (serialized === undefined) {
         console.error('Cannot serialize updated gallery');
         return;
       }
+      localStorage.setItem('gallery', serialized);
       setGallery(updated);
       setSelectedIds(new Set());
     } catch (error) {
@@ -314,7 +451,7 @@ export default function GalleryPage() {
     }
   }
 
-  function handleDownload(item) {
+  const handleDownload = useCallback((item) => {
     try {
       if (!item || !item.imageDataUrl) {
         console.error('Missing image data for download');
@@ -329,7 +466,7 @@ export default function GalleryPage() {
     } catch (error) {
       console.error('Error downloading image:', error);
     }
-  }
+  }, []);
 
   function handleBatchDownload() {
     const toDownload = gallery.filter((item) => selectedIds.has(item.savedAt));
@@ -338,16 +475,16 @@ export default function GalleryPage() {
     });
   }
 
-  function handleRegenerate(item) {
+  const handleRegenerate = useCallback((item) => {
     try {
       sessionStorage.setItem('regenerateParams', JSON.stringify(item.params));
       window.location.href = '/';
     } catch (error) {
       console.error('Error setting regenerate params:', error);
     }
-  }
+  }, []);
 
-  function toggleSelection(id) {
+  const toggleSelection = useCallback((id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -357,10 +494,10 @@ export default function GalleryPage() {
       }
       return next;
     });
-  }
+  }, []);
 
   function toggleSelectAll() {
-    const visibleIds = new Set(filteredGallery.map((item) => item.savedAt));
+    const visibleIds = new Set(filteredGallery.map((entry) => entry.item.savedAt));
     const allSelected = visibleIds.size > 0 && [...visibleIds].every((id) => selectedIds.has(id));
     if (allSelected) {
       setSelectedIds((prev) => {
@@ -377,56 +514,51 @@ export default function GalleryPage() {
     }
   }
 
-  function getItemNumber(idx) {
-    return `${idx + 1} / ${filteredGallery.length}`;
-  }
-
-  const viewingItem = viewIndex !== null ? filteredGallery[viewIndex] : null;
+  const viewingEntry = viewIndex !== null ? filteredGallery[viewIndex] : null;
+  const viewingItem = viewingEntry ? viewingEntry.item : null;
 
   return (
     <>
-      <div className="storage-disclaimer">
-        <p>
-          Saved artworks stay in this browser only. Use downloads if you want to keep or share them elsewhere.
-        </p>
-      </div>
-
-      <div className="gallery-toolbar">
-        <div className="gallery-search">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by curve, seed, or color..."
-            aria-label="Search gallery"
-          />
-        </div>
-        <div className="gallery-sort">
-          <label htmlFor="gallery-sort">Sort</label>
-          <select
-            id="gallery-sort"
-            value={sortKey}
-            onChange={(e) => setSortKey(e.target.value)}
+      {gallery.length > 0 && <>
+        <p className="storage-disclaimer">Saved pieces stay in this browser. Download a copy to keep it elsewhere.</p>
+        <div className="gallery-toolbar">
+          <div className="gallery-search">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by curve, seed, or color..."
+              aria-label="Search gallery"
+            />
+          </div>
+          <div className="gallery-sort">
+            <label htmlFor="gallery-sort">Sort</label>
+            <select
+              id="gallery-sort"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value)}
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className={classNames('gallery-batch-toggle', batchMode && 'active')}
+            onClick={() => {
+              setBatchMode((v) => !v);
+              setSelectedIds(new Set());
+            }}
+            aria-pressed={batchMode}
           >
-            {SORT_OPTIONS.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            {batchMode ? 'Done' : 'Select'}
+          </button>
         </div>
-        <button
-          type="button"
-          className={classNames('gallery-batch-toggle', batchMode && 'active')}
-          onClick={() => {
-            setBatchMode((v) => !v);
-            setSelectedIds(new Set());
-          }}
-          aria-pressed={batchMode}
-        >
-          {batchMode ? 'Done' : 'Select'}
-        </button>
-      </div>
+
+      </>}
 
       {batchMode && (
         <div className="gallery-batch-bar">
@@ -478,25 +610,14 @@ export default function GalleryPage() {
       >
         {filteredGallery.length === 0 && (
           <div className="empty-gallery" role="status">
-            <div className="empty-gallery-icon" aria-hidden="true">
-              &mdash;
-            </div>
             <div className="empty-gallery-title">
-              {searchQuery ? 'No matches found' : 'Your archive is empty'}
+              {searchQuery ? 'No matches found' : 'No saved pieces yet'}
             </div>
             <div className="empty-gallery-desc">
               {searchQuery
                 ? 'Try adjusting your search terms, or clear the filter to see everything.'
-                : 'Generate a piece on the main page, then save it here to build your own collection of algorithmic studies.'}
+                : 'Choose "Save to Gallery" in the generator to keep a piece and its recipe in this browser.'}
             </div>
-            {!searchQuery && (
-              <a
-                href="/"
-                className="gallery-action-btn"
-              >
-                Open Generator
-              </a>
-            )}
             {searchQuery && (
               <button
                 type="button"
@@ -509,140 +630,34 @@ export default function GalleryPage() {
           </div>
         )}
 
-        {filteredGallery.map((item, idx) => (
-          <div
-            key={item.savedAt}
-            className="gallery-card"
-            role="listitem"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                if (batchMode) {
-                  toggleSelection(item.savedAt);
-                } else {
-                  handleView(idx);
-                }
-              }
-            }}
-          >
-            {batchMode && (
-              <label className="gallery-card-checkbox">
-                <input
-                  type="checkbox"
-                  checked={selectedIds.has(item.savedAt)}
-                  onChange={() => toggleSelection(item.savedAt)}
-                  aria-label={`Select ${titleForArtwork(item.params)}`}
-                />
-              </label>
-            )}
-
-            {deleteConfirmId === item.savedAt && (
-              <div className="gallery-delete-confirm">
-                <p>Delete this study?</p>
-                <div className="gallery-delete-confirm-actions">
-                  <button
-                    type="button"
-                    className="gallery-delete-confirm-btn cancel"
-                    onClick={() => setDeleteConfirmId(null)}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="gallery-delete-confirm-btn confirm"
-                    onClick={() => {
-                      handleDelete(item.savedAt);
-                      setDeleteConfirmId(null);
-                    }}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="gallery-card-image-wrapper">
-              <img
-                src={item.imageDataUrl}
-                alt={describeArtwork(item.params)}
-                className="gallery-card-image"
-                loading="lazy"
-                onClick={() => {
-                  if (!batchMode) handleView(idx);
-                }}
-              />
-              <div className="gallery-card-overlay" aria-hidden="true">
-                <div className="gallery-card-meta-title">
-                  {titleForArtwork(item.params)}
-                </div>
-                <div className="gallery-card-meta">
-                  {item.params.renderMode === 'trace' ? 'Line trace' : 'Color field'}
-                  {(item.params.growthMode || item.params.colorProgression) &&
-                    ` · ${item.params.growthMode || item.params.colorProgression}`}
-                </div>
-                <div className="gallery-card-actions">
-                  <button
-                    type="button"
-                    className="gallery-card-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleView(idx);
-                    }}
-                  >
-                    View
-                  </button>
-                  <button
-                    type="button"
-                    className="gallery-card-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDownload(item);
-                    }}
-                  >
-                    Download
-                  </button>
-                  <button
-                    type="button"
-                    className="gallery-card-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleRegenerate(item);
-                    }}
-                  >
-                    Regenerate
-                  </button>
-                  <button
-                    type="button"
-                    className="gallery-card-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteConfirmId(item.savedAt);
-                    }}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="gallery-card-info-below">
-              <span>{titleForArtwork(item.params)}</span>
-              <span>{formatDate(item.savedAt)}</span>
-            </div>
-          </div>
+        {filteredGallery.map((entry, idx) => (
+          <GalleryCard
+            key={entry.item.savedAt}
+            entry={entry}
+            idx={idx}
+            batchMode={batchMode}
+            isSelected={selectedIds.has(entry.item.savedAt)}
+            isConfirmingDelete={deleteConfirmId === entry.item.savedAt}
+            onToggleSelection={toggleSelection}
+            onView={handleView}
+            onDownload={handleDownload}
+            onRegenerate={handleRegenerate}
+            onRequestDelete={setDeleteConfirmId}
+            onCancelDelete={handleCancelDelete}
+            onConfirmDelete={handleConfirmDelete}
+          />
         ))}
       </div>
 
       {viewingItem && (
-        <div
+        <dialog
           className="gallery-modal"
           role="dialog"
           aria-modal="true"
           aria-label={`${titleForArtwork(viewingItem.params)}, artwork ${viewIndex + 1} of ${filteredGallery.length}`}
           onClick={handleCloseModal}
           ref={modalRef}
-          tabIndex={-1}
+          onCancel={handleCloseModal}
         >
           <div
             className="gallery-modal-content"
@@ -662,6 +677,7 @@ export default function GalleryPage() {
               src={viewingItem.imageDataUrl}
               alt={describeArtwork(viewingItem.params, true)}
               className="gallery-modal-image"
+              data-mode={viewingItem.params.renderMode || 'fill'}
             />
 
             <div className="gallery-modal-footer">
@@ -707,13 +723,9 @@ export default function GalleryPage() {
               </div>
             </div>
 
-            <div className="gallery-modal-hints" aria-hidden="true">
-              <kbd>Esc</kbd> close
-              <kbd>&larr;</kbd> prev
-              <kbd>&rarr;</kbd> next
-            </div>
+
           </div>
-        </div>
+        </dialog>
       )}
     </>
   );
