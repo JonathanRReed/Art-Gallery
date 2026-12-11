@@ -254,8 +254,13 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const pointers = pointersRef.current;
-    // At 1x zoom with a single pointer, let native touch scroll / click pass through.
-    if (zoomRef.current <= 1 && pointers.size === 0) return;
+    // Remember the first finger for a pinch without starting a drag at 1x.
+    if (zoomRef.current <= 1 && pointers.size === 0) {
+      if (e.pointerType === 'touch') {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      return;
+    }
 
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try {
@@ -335,6 +340,7 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
     const pointers = pointersRef.current;
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
+    if (gestureRef.current.mode === 'none') return;
 
     if (pointers.size === 1 && zoomRef.current > 1) {
       // Smoothly transition from 2-finger pinch back to 1-finger pan without jumping.
@@ -398,7 +404,7 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
         <div
           ref={wrapperRef}
           className="preview-canvas-viewport"
-          style={{ touchAction: zoom > 1 ? 'none' : 'auto' }}
+          style={{ touchAction: !hasImage ? 'auto' : zoom > 1 ? 'none' : 'pan-y' }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
@@ -444,7 +450,7 @@ const PreviewCanvas = forwardRef(function PreviewCanvas({
             >
               −
             </button>
-            <span ref={zoomLabelRef} className="preview-zoom-level">{Math.round(zoom * 100)}%</span>
+            <span ref={zoomLabelRef} className="preview-zoom-level">{`${Math.round(zoom * 100)}%`}</span>
             <button
               type="button"
               className="gallery-action-btn zoom-btn"
