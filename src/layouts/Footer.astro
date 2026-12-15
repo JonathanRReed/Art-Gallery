@@ -10,7 +10,7 @@ const year = new Date().getFullYear();
           >Algorithmic <span class="footer-product-company">Art Gallery</span
           ></span
         >
-        <span class="footer-product-author">by Jonathan Reed</span>
+        <a class="footer-product-author" href="https://jonathanrreed.com/" target="_blank" rel="noopener noreferrer">Built by Jonathan R. Reed</a>
       </div>
 
       <div class="footer-links">
@@ -30,15 +30,15 @@ const year = new Date().getFullYear();
           <span>Contact</span>
         </a>
         <a
-          href="https://JonathanRReed.com/"
+          href="https://jonathanrreed.com/"
           class="footer-link"
           target="_blank"
           rel="noopener noreferrer"
-          title="Jonathan Reed's Portfolio"
+          title="Jonathan R. Reed's Portfolio"
         >
           <img
             src="/jonathan.avif"
-            alt="Jonathan Reed"
+            alt="Jonathan R. Reed"
             width="24"
             height="24"
             loading="lazy"
@@ -215,6 +215,7 @@ const year = new Date().getFullYear();
   .footer-branding { flex-direction: column; align-items: start; gap: 0; }
   .footer-product-main { color: var(--ink); font: 1.15rem var(--font-display); }
   .footer-product-author, .footer-copyright { font-size: 0.82rem; }
+  .footer-product-author { display: flex; align-items: center; min-height: 44px; color: inherit; text-decoration: underline; }
   .footer-links { justify-content: center; }
   .footer-link, .share-button {
     min-height: 44px;
@@ -222,7 +223,7 @@ const year = new Date().getFullYear();
     color: inherit;
     font-size: 0.88rem;
   }
-  .footer-link:hover, .share-button:hover { color: var(--accent-strong); text-decoration: underline; }
+  .footer-product-author:hover, .footer-link:hover, .share-button:hover { color: var(--accent-strong); text-decoration: underline; }
   .footer-icon-img { width: 20px; height: 20px; border-radius: 50%; }
   .footer-icon-svg, .share-icon-svg { width: 16px; height: 16px; }
   .footer-license { text-decoration: underline; }
