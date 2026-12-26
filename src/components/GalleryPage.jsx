@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { deleteGalleryItems } from '../lib/gallery.js';
 
 const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   year: 'numeric',
@@ -402,34 +403,20 @@ export default function GalleryPage() {
     );
   }, [filteredGallery.length]);
 
-  const handleDelete = useCallback((id) => {
-    setGallery((current) => {
-      try {
-        const updated = current.filter((item) => item.savedAt !== id);
-        const serialized = JSON.stringify(updated);
-        if (serialized === undefined) {
-          console.error('Cannot serialize updated gallery');
-          return current;
-        }
-        localStorage.setItem('gallery', serialized);
-        setSelectedIds((prev) => {
-          if (!prev.has(id)) return prev;
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        return updated;
-      } catch (error) {
-        console.error('Error deleting from gallery:', error);
-        return current;
-      }
-    });
-  }, []);
-
   const handleConfirmDelete = useCallback((id) => {
-    handleDelete(id);
+    try {
+      setGallery(deleteGalleryItems(localStorage, new Set([id])));
+      setSelectedIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    } catch (error) {
+      console.error('Error deleting from gallery:', error);
+    }
     setDeleteConfirmId(null);
-  }, [handleDelete]);
+  }, []);
 
   const handleCancelDelete = useCallback(() => {
     setDeleteConfirmId(null);
@@ -437,14 +424,7 @@ export default function GalleryPage() {
 
   function handleBatchDelete() {
     try {
-      const updated = gallery.filter((item) => !selectedIds.has(item.savedAt));
-      const serialized = JSON.stringify(updated);
-      if (serialized === undefined) {
-        console.error('Cannot serialize updated gallery');
-        return;
-      }
-      localStorage.setItem('gallery', serialized);
-      setGallery(updated);
+      setGallery(deleteGalleryItems(localStorage, selectedIds));
       setSelectedIds(new Set());
     } catch (error) {
       console.error('Error batch deleting from gallery:', error);
